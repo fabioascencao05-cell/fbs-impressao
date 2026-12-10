@@ -44,20 +44,22 @@ export function GarmentPreview({ draft, view, modeled, photo = PHOTO_URL, select
     { path: panel.collar, color: colors.collar },
   ]
   const photoOffset = { x: -GARMENTS[garment].column * PHOTO_WIDTH, y: front ? 0 : -PHOTO_HEIGHT }
-  const project = (box: Rect, face: View) => {
+  const project = (box: Rect, face: View, calibratedScale?: number) => {
     const dimensions = sizeFor(draft.sizes[garment], face)
-    const scale = Math.min(box.w / dimensions.w, box.h / dimensions.h)
+    const scale = calibratedScale ?? Math.min(box.w / dimensions.w, box.h / dimensions.h)
     return { x: box.x + (box.w - dimensions.w * scale) / 2, y: box.y + (box.h - dimensions.h * scale) / 2, scale }
   }
   const reference = TEMPLATE_MEASURES[garment]
   const actual = draft.sizes[garment]
-  const sx = sleeve ? actual.sleeve / reference.sleeve : actual.width / reference.width
-  const sy = sleeve ? sx : actual.height / reference.height
+  // The same centimeters-to-pixels scale applies to garment and art.
+  const flatPixelsPerCm = 6
+  const sx = sleeve ? actual.sleeve / reference.sleeve : actual.width * flatPixelsPerCm / panel.bodyPixels.width
+  const sy = sleeve ? sx : actual.height * flatPixelsPerCm / panel.bodyPixels.height
   const shape = inPhoto ? undefined : `translate(209 52) scale(${sx} ${sy}) translate(-209 -52)`
   function flatBox(box: Rect): Rect {
     return inPhoto ? box : { x: 209 + (box.x - 209) * sx, y: 52 + (box.y - 52) * sy, w: box.w * sx, h: box.h * sy }
   }
-  const projection = project(flatBox(area), view)
+  const projection = project(flatBox(area), view, !inPhoto && !sleeve ? flatPixelsPerCm : undefined)
   const otherSleeves = sleeve ? [] : [
     { face: front ? 'right' : 'left', area: panel.leftSleeve },
     { face: front ? 'left' : 'right', area: panel.rightSleeve },
