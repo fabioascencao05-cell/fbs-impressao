@@ -1,7 +1,7 @@
 export const GARMENTS = {
-  basic: { label: 'Camiseta básica', width: 52, height: 70, sleeve: 19, column: 0 },
-  polo: { label: 'Polo', width: 53, height: 72, sleeve: 20, column: 1 },
-  baby: { label: 'Baby look', width: 43, height: 60, sleeve: 16, column: 2 },
+  basic: { label: 'Camiseta básica', width: 55, height: 76, sleeve: 19, column: 0 },
+  polo: { label: 'Polo', width: 55, height: 76, sleeve: 20, column: 1 },
+  baby: { label: 'Baby look', width: 43, height: 62, sleeve: 16, column: 2 },
 } as const
 
 export type Garment = keyof typeof GARMENTS
@@ -104,4 +104,25 @@ export interface Measurements { width: number; height: number; sleeve: number }
 export function sizeFor(measurements: Measurements, view: View) {
   if (isSleeve(view)) return { w: measurements.sleeve * 0.76, h: measurements.sleeve * 0.62 }
   return { w: measurements.width * 0.84, h: measurements.height * 0.83 }
+}
+
+// Largura da peça aberta e altura em centímetros, conforme a tabela FBS.
+export const TEMPLATE_MEASURES: Record<Garment, Measurements> = {
+  basic: { width: 52, height: 70, sleeve: 19 },
+  polo: { width: 53, height: 72, sleeve: 20 },
+  baby: { width: 43, height: 60, sleeve: 16 },
+}
+
+export const SIZE_CHART = {
+  basic: { P:[52,72], M:[55,76], G:[57,78], GG:[60,80], EXG:[65,84], EXGG:[76,88] },
+  polo: {
+    P:[52,72], M:[55,76], G:[57,78], GG:[60,80], EXG:[65,84], EXGG:[76,88],
+    'Feminina P':[40,63], 'Feminina M':[43,65], 'Feminina G':[45,67], 'Feminina GG':[48,69], 'Feminina EXG':[51,73],
+  },
+  baby: { P:[41,59], M:[43,62], G:[45,64], GG:[48,67], EXG:[52,68], '48':[57,69], '50':[62,72] },
+} as const satisfies Record<Garment, Record<string, readonly [number, number]>>
+
+export function chartSize(garment: Garment, measurements: Measurements) {
+  return Object.entries(SIZE_CHART[garment]).find(([, [width, height]]) =>
+    width === measurements.width && height === measurements.height)?.[0]
 }

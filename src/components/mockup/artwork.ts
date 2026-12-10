@@ -33,7 +33,27 @@ function parseSvg(svg: string) {
 }
 
 function cleanSvg(text: string) {
-  const safe = DOMPurify.sanitize(text, {
+  const source = new DOMParser().parseFromString(text, 'image/svg+xml')
+  const allowed = new Set(['fill', 'stroke', 'stop-color', 'color', 'opacity', 'fill-opacity', 'stroke-opacity',
+    'stop-opacity', 'stroke-width', 'fill-rule', 'clip-rule', 'stroke-linecap', 'stroke-linejoin'])
+  for (const style of source.querySelectorAll('style')) {
+    const css = (style.textContent ?? '').replace(/\/\*[\s\S]*?\*\//g, '')
+    for (const rule of css.matchAll(/(?:^|(?<=}))\s*(\.[\w-]+(?:\s*,\s*\.[\w-]+)*)\s*\{([^{}]*)\}/g)) {
+      const classes = rule[1].split(',').map(selector => selector.trim().slice(1))
+      for (const element of source.querySelectorAll('[class]')) {
+        if (!classes.some(name => element.classList.contains(name))) continue
+        for (const declaration of rule[2].split(';')) {
+          const [property, value] = declaration.split(':').map(part => part.trim())
+          if (!allowed.has(property) || !value) continue
+          if (/^(?:#[0-9a-f]{3,8}|[a-z-]+|[\d.]+%?|rgba?\([\d.,%\s]+\)|url\(#[\w-]+\))$/i.test(value)
+            && !element.getAttribute('style')?.split(';').some(part => part.split(':')[0].trim() === property)) {
+            element.setAttribute(property, value)
+          }
+        }
+      }
+    }
+  }
+  const safe = DOMPurify.sanitize(new XMLSerializer().serializeToString(source), {
     USE_PROFILES: { svg: true, svgFilters: true },
     FORBID_TAGS: ['style', 'animate', 'set', 'animateTransform', 'animateMotion', 'foreignObject'],
   })
