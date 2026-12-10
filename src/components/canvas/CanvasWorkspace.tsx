@@ -25,6 +25,7 @@ export default function CanvasWorkspace() {
   const addPage = useGangSheetStore((s) => s.addPage)
   const duplicatePlacedItem = useGangSheetStore((s) => s.duplicatePlacedItem)
   const removePage = useGangSheetStore((s) => s.removePage)
+  const billing = useGangSheetStore(s => s.billing)
   const costPerMeter = useGangSheetStore((s) => s.costPerMeter)
 
   const [selection, setSelection] = useState<SelectionInfo | null>(null)
@@ -274,7 +275,7 @@ export default function CanvasWorkspace() {
                   <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-foreground">
                     3
                   </span>
-                  Clique em "Gerar Layout" para montar a folha de {canvasWidthCm}cm
+                  Clique em "Otimizar encaixe" para montar a folha de {canvasWidthCm}cm
                 </li>
               </ol>
               <p className="text-xs text-muted-foreground">
@@ -289,7 +290,7 @@ export default function CanvasWorkspace() {
           >
             {visiblePages.map((page) => {
               const sheetHeightCm = pageWorkspaceHeightCm(page, maxHeightCm)
-              const consumption = calculateConsumption([page], canvasWidthCm, costPerMeter)
+              const consumption = calculateConsumption([page], canvasWidthCm, costPerMeter, billing.unit === 'sheet' ? billing : undefined)
               const eff = consumption.efficiency / 100
               const effVariant = eff >= 0.7 ? 'success' : eff >= 0.4 ? 'secondary' : 'warning'
               return (
@@ -308,7 +309,7 @@ export default function CanvasWorkspace() {
                         {Math.round(eff * 100)}% aproveitado
                       </Badge>
                       {consumption.cost >= 0 && (
-                        <Badge variant="outline" title="Comprimento realmente consumido ÷ 100 × custo por metro">
+                        <Badge variant="outline" title={billing.unit === 'sheet' ? 'Valor por folha' : 'Custo linear desta página. A regra de cobrança é aplicada ao total.'}>
                           {consumption.cost.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                         </Badge>
                       )}

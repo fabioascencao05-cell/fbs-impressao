@@ -65,3 +65,10 @@ describe('consumo físico de DTF', () => {
     expect(calculateConsumption([page([item()])], 57, 0).cost).toBe(0)
   })
 })
+
+it('separa consumo físico do mínimo e do arredondamento do fornecedor', async () => {
+  const { billedLengthCm } = await import('./filmBilling')
+  expect(billedLengthCm(80, { unit: 'meter', stepCm: 100, minimumCm: 30 })).toBe(100)
+  expect(billedLengthCm(15, { unit: 'meter', stepCm: 0, minimumCm: 30 })).toBe(30)
+  expect(billedLengthCm(0, { unit: 'meter', stepCm: 100, minimumCm: 30 })).toBe(0)
+})

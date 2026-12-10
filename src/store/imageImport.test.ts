@@ -48,3 +48,27 @@ it('sem DPI informado usa a sugestão de 300 DPI; um arquivo recusado não alter
   expect(await state.addImages([new File(['text'], 'invalid.txt', { type: 'text/plain' })])).toEqual({ added: 0, skipped: 1 })
   expect(useGangSheetStore.getState().images).toBe(images)
 })
+
+it('envia e reenvia mockups com medida, quantidade e identidade sem perder a folha de outra arte', async () => {
+  const file = new File(['<svg/>'], 'frente.svg', { type: 'image/svg+xml' })
+  const front = { file, widthCm: 25, quantity: 5, transferKey: 'mockup:front', transferGroup: 'mockup', transferFingerprint: 'v1' }
+  const back = { ...front, transferKey: 'mockup:back', widthCm: 27 }
+  const state = useGangSheetStore.getState()
+  await state.addImages([new File(['image'], 'avulsa.webp', { type: 'image/webp' })])
+  const loose = useGangSheetStore.getState().images[0]
+  useGangSheetStore.setState({
+    pages: [{ index: 0, usedHeightCm: loose.heightCm + 4, items: [{
+      ...loose, id: 'posicao-manual', sourceImageId: loose.id, xCm: 3, yCm: 4, angle: 0,
+    }] }],
+  })
+  const layout = useGangSheetStore.getState().pages
+  await state.addImages([], [front, back])
+  const imports = useGangSheetStore.getState().images.slice(1)
+  expect(imports[0]).toMatchObject({ widthCm: 25, heightCm: 12.5, quantity: 5 })
+  expect(useGangSheetStore.getState().pages).toBe(layout)
+  await state.addImages([], [front, back])
+  expect(useGangSheetStore.getState().images.slice(1)).toEqual(imports)
+  await state.addImages([], [front])
+  expect(useGangSheetStore.getState().images).toEqual([loose, imports[0]])
+  expect(useGangSheetStore.getState().pages[0].items[0].id).toBe('posicao-manual')
+})

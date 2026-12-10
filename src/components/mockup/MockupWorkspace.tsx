@@ -1,0 +1,456 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { PointerEvent, ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowDownToLine, ArrowRight, Copy, ImagePlus, Redo2, Shirt, Trash2, Type, Undo2, UserRound } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { toast } from '@/hooks/use-toast'
+import { useGangSheetStore } from '@/store/useGangSheetStore'
+import { ACCEPT_ART, composeTransfer, importArtwork, layerPpi, outsidePrintArea, vectorText } from './artwork'
+import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer } from './draft'
+import { DEFAULT_COLORS, GARMENTS, isSleeve, sizeFor, VIEW_KEYS, VIEWS, type Colors, type Garment, type View } from './garments'
+import { GarmentPreview } from './GarmentPreview'
+import './mockup.css'
+
+const COLOR_LABELS = { all: 'Peça inteira', body: 'Corpo', collar: 'Gola', left: 'Manga esquerda', right: 'Manga direita' } as const
+const SWATCHES = [
+  ['Branco', '#f7f7f7'], ['Preto', '#19191a'], ['Off-white', '#eee4ce'], ['Marrom', '#573727'],
+  ['Marinho', '#1a2b4a'], ['Verde', '#214535'], ['Amarelo', '#e7b82a'], ['Vermelho', '#ad263c'],
+]
+const ART_FORMATS = [
+  ['approval-png', 'Mockup PNG · vista atual'], ['approval-pdf', 'Mockup PDF · todas as vistas'],
+  ['print-png', 'Arte DTF PNG · vista atual'], ['print-pdf', 'Arte PDF 1:1 · vista atual'],
+] as const
+type Format = typeof ART_FORMATS[number][0]
+const DEFAULT_INK = '#202025'
+const fmt = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
+
+function NumberField({ title, value, onChange, min = 0.1, max = 150 }: {
+  title: string; value: number; onChange: (value: number) => void; min?: number; max?: number
+}) {
+  const [entry, setEntry] = useState<string | null>(null)
+  const formatted = String(Math.round(value * 100) / 100)
+  return <label className="mockup-field">
+    <span>{title}</span>
+    <Input type="text" inputMode="decimal" value={entry ?? formatted}
+      onChange={event => setEntry(event.target.value)}
+      onBlur={() => {
+        const parsed = Number(entry?.trim().replace(',', '.'))
+        if (entry && Number.isFinite(parsed) && parsed >= min && parsed <= max && parsed !== Number(formatted)) onChange(parsed)
+        setEntry(null)
+      }}
+      onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
+  </label>
+}
+
+function Card({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="mockup-card"><h2>{title}</h2>{children}</section>
+}
+
+interface Drag {
+  id: string
+  start: DOMPoint
+  layer: Layer
+  scale: boolean
+  original: Draft
+  moved: boolean
+}
+
+export default function MockupWorkspace() {
+  const navigate = useNavigate()
+  const addImages = useGangSheetStore(state => state.addImages)
+  const [draft, setDraft] = useState(newDraft)
+  const [loaded, setLoaded] = useState(false)
+  const [storageFailed, setStorageFailed] = useState(false)
+  const [view, setView] = useState<View>('front')
+  const [modeled, setModeled] = useState(false)
+  const [guides, setGuides] = useState(true)
+  const [activeId, setActiveId] = useState<string>()
+  const [colorPart, setColorPart] = useState<keyof Colors | 'all'>('all')
+  const [textValue, setTextValue] = useState('')
+  const [font, setFont] = useState<Font>('archivo')
+  const [ink, setInk] = useState(DEFAULT_INK)
+  const [ppi, setPpi] = useState(300)
+  const [format, setFormat] = useState<Format>('approval-png')
+  const [busy, setBusy] = useState('')
+  const [draggingOver, setDraggingOver] = useState(false)
+  const history = useRef<Draft[]>([])
+  const future = useRef<Draft[]>([])
+  const drag = useRef<Drag>()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const canvasRef = useRef<HTMLDivElement>(null)
+  const latestDraft = useRef<Draft>()
+
+  const measurements = draft.sizes[draft.garment]
+  const colors = draft.colors[draft.garment]
+  const dimensions = sizeFor(measurements, view)
+  const currentColor = colors[colorPart === 'all' ? 'body' : colorPart]
+  const currentLayers = draft.layers.filter(layer => layer.view === view)
+  const selected = currentLayers.find(layer => layer.id === activeId)
+  const editText = selected?.text
+  const relevantPpi = selected ? layerPpi(selected) : undefined
+  const warnings = draft.layers.filter(layer => outsidePrintArea(layer, sizeFor(measurements, layer.view), draft.garment))
+  const warnHere = warnings.some(layer => layer.view === view)
+
+  const remember = (previous: Draft) => {
+    history.current = [...history.current.slice(-23), previous]
+    future.current = []
+  }
+
+  const commit = (next: Draft) => {
+    remember(draft)
+    setDraft(next)
+  }
+
+  useEffect(() => {
+    let alive = true
+    async function restore() {
+      let saved: Draft | undefined
+      try { saved = await readDraft() }
+      catch { if (alive) setStorageFailed(true) }
+      if (!alive) return
+      const next = saved ?? newDraft()
+      const incoming = takeStudioArt()
+      if (incoming) {
+        try {
+          const art = await importArtwork(incoming.file)
+          if (art.pixels !== undefined && incoming.sourceRatio !== undefined) art.pixels *= incoming.sourceRatio
+          if (!alive) return
+          const size = sizeFor(next.sizes[next.garment], 'front')
+          const layer = { ...art, id: crypto.randomUUID(), view: 'front' as const, x: size.w / 2, y: size.h / 3,
+            angle: 0, width: Math.min(18, size.w * .65, size.h * .5 / art.ratio) }
+          next.layers = [...next.layers, layer]
+          setActiveId(layer.id)
+        } catch (error) {
+          if (alive) toast({ title: 'Falha ao abrir arte do Studio', description: String(error), variant: 'destructive' })
+        }
+      }
+      if (alive) {
+        setDraft(next)
+        setLoaded(true)
+      }
+    }
+    void restore()
+    return () => { alive = false }
+  }, [])
+
+  useEffect(() => {
+    if (!loaded) return
+    latestDraft.current = draft
+    const timer = window.setTimeout(() => { void saveDraft(draft).then(() => setStorageFailed(false), () => setStorageFailed(true)) }, 250)
+    return () => window.clearTimeout(timer)
+  }, [draft, loaded])
+
+  useEffect(() => () => {
+    if (latestDraft.current) void saveDraft(latestDraft.current).catch(() => undefined)
+  }, [])
+
+  function changeView(next: View) {
+    setView(next)
+    setActiveId(undefined)
+  }
+
+  function selectLayer(layer: Layer) {
+    setActiveId(layer.id)
+    setTextValue(layer.text?.value ?? '')
+    setFont(layer.text?.font ?? 'archivo')
+    setInk(layer.text?.color ?? DEFAULT_INK)
+  }
+
+  function addLayer(art: Pick<Layer, 'name' | 'artwork' | 'ratio' | 'pixels' | 'text' | 'rasterInSvg'>, width: number) {
+    const layer: Layer = {
+      ...art, id: crypto.randomUUID(), view, x: dimensions.w / 2, y: dimensions.h / 3, angle: 0,
+      width: Math.min(width, dimensions.w * .85, dimensions.h * .52 / art.ratio),
+    }
+    commit({ ...draft, layers: [...draft.layers, layer] })
+    selectLayer(layer)
+  }
+
+  function patchLayer(patch: Partial<Layer>) {
+    if (!selected) return
+    commit({ ...draft, layers: draft.layers.map(layer => layer.id === selected.id ? { ...layer, ...patch } : layer) })
+  }
+
+  async function action(label: string, run: () => Promise<void>) {
+    if (busy || !loaded) return
+    setBusy(label)
+    try { await run() }
+    catch (error) {
+      toast({ title: 'Confira esta etapa', description: error instanceof Error ? error.message : String(error), variant: 'destructive' })
+    } finally { setBusy('') }
+  }
+
+  function addImage(file?: File) {
+    if (file) void action('Abrindo arte…', async () => addLayer(await importArtwork(file), isSleeve(view) ? 8 : 18))
+  }
+
+  function addText(update: boolean) {
+    void action('Preparando texto…', async () => {
+      const result = await vectorText(textValue, font, ink)
+      if (update) patchLayer(result)
+      else addLayer(result, isSleeve(view) ? 8 : 14)
+    })
+  }
+
+  function setPieceColor(hex: string) {
+    const next = colorPart === 'all' ? { body: hex, collar: hex, left: hex, right: hex } : { ...colors, [colorPart]: hex }
+    commit({ ...draft, colors: { ...draft.colors, [draft.garment]: next } })
+  }
+
+  function placeAt(place: 'left' | 'right' | 'center' | 'top' | 'bottom') {
+    if (!selected) return
+    const x = place === 'left' ? dimensions.w * .76 : place === 'right' ? dimensions.w * .24 : dimensions.w / 2
+    const y = place === 'top' ? dimensions.h * .17 : place === 'bottom' ? dimensions.h * .83 : dimensions.h * .35
+    patchLayer({ x, y })
+  }
+
+  const undo = useCallback((redo = false) => {
+    const from = redo ? future.current : history.current
+    const to = redo ? history.current : future.current
+    const item = from.pop()
+    if (!item) return
+    to.push(draft)
+    setDraft(item)
+    setActiveId(undefined)
+  }, [draft])
+
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (event.target instanceof HTMLElement && (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName) || event.target.isContentEditable)) return
+      if (busy) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        undo(event.shiftKey)
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [busy, undo])
+
+  function pointerPosition(event: PointerEvent) {
+    const transform = canvasRef.current?.querySelector<SVGGElement>('[data-print-area]')?.getScreenCTM()
+    return transform ? new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse()) : undefined
+  }
+
+  function startDrag(event: PointerEvent<SVGElement>, layer: Layer, scale = false) {
+    const start = pointerPosition(event)
+    if (!start || busy) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    selectLayer(layer)
+    drag.current = { id: layer.id, start, layer, scale, original: draft, moved: false }
+  }
+
+  function moveDrag(event: PointerEvent) {
+    const active = drag.current
+    const p = pointerPosition(event)
+    if (!active || !p) return
+    const origin = active.layer
+    const round = (n: number) => Math.round(n * 100) / 100
+    const distance = (point: DOMPoint) => Math.hypot(point.x - origin.x, point.y - origin.y)
+    const patch = active.scale
+      ? { width: Math.max(.1, round(origin.width * distance(p) / Math.max(.05, distance(active.start)))) }
+      : { x: round(origin.x + p.x - active.start.x), y: round(origin.y + p.y - active.start.y) }
+    active.moved = true
+    setDraft(state => ({ ...state, layers: state.layers.map(layer => layer.id === active.id ? { ...layer, ...patch } : layer) }))
+  }
+
+  function stopDrag() {
+    if (drag.current?.moved) remember(drag.current.original)
+    drag.current = undefined
+  }
+
+  function transferFor(face: View) {
+    return composeTransfer(draft.layers.filter(layer => layer.view === face), face, draft.garment, ppi)
+  }
+
+  function exportFile() {
+    void action('Gerando arquivo…', async () => {
+      const { downloadApproval, downloadPrint } = await import('./downloads')
+      const pdf = format.endsWith('pdf')
+      if (format.startsWith('approval')) await downloadApproval(draft, view, modeled, pdf)
+      else {
+        const transfer = transferFor(view)
+        await downloadPrint(transfer, ppi, pdf)
+      }
+    })
+  }
+
+  function sendToSheet() {
+    void action('Preparando a fila…', async () => {
+      const parts = VIEW_KEYS.filter(face => draft.layers.some(layer => layer.view === face)).map(transferFor)
+      const transferGroup = `${draft.id}:${draft.garment}`
+      const prepared = await Promise.all(parts.map(async part => {
+        const hash = await crypto.subtle.digest('SHA-256', await part.file.arrayBuffer())
+        return {
+          file: part.file, widthCm: part.w, quantity: draft.quantity, transferGroup,
+          transferKey: `${transferGroup}:${part.view}`, effectivePpi: part.effectivePpi,
+          transferFingerprint: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join(''),
+        }
+      }))
+      const { added } = await addImages([], prepared)
+      if (added !== parts.length) throw new Error('O lote não entrou na fila. Confira as artes e as medidas antes de tentar novamente.')
+      toast({ title: 'Artes na fila', description: `${added * draft.quantity} estampas em ${added} vista(s). Confira a fila e otimize o encaixe.` })
+      navigate('/montar')
+    })
+  }
+
+  const disabled = !!busy || !loaded
+  return (
+    <main className="mockup-workspace">
+      <div className="mockup-heading">
+        <div><h1>Mockup de Camiseta</h1><p>{!loaded ? 'Carregando rascunho…' : storageFailed ? 'Rascunho indisponível neste navegador' : 'Rascunho neste navegador'}</p></div>
+        <div className="mockup-heading-actions">
+          <Button size="sm" variant="outline" disabled={disabled} onClick={() => { commit(newDraft()); changeView('front'); setTextValue('') }}>Novo mockup</Button>
+          <Button size="sm" disabled={disabled || !draft.layers.length || !!warnings.length} onClick={sendToSheet}>
+            Enviar para Montar Folha <ArrowRight className="ml-2 h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+
+      <fieldset disabled={disabled} className="mockup-grid">
+        <aside className="mockup-controls">
+          <Card title="Peça">
+            <label className="mockup-field"><span>Nome do pedido</span><Input value={draft.title} maxLength={90} placeholder="Opcional" onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
+            <label className="mockup-field"><span>Modelo de camiseta</span>
+              <select value={draft.garment} onChange={event => commit({ ...draft, garment: event.target.value as Garment })}>
+                {Object.entries(GARMENTS).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
+              </select>
+            </label>
+            <NumberField title="Quantidade de camisetas" min={1} max={10000} value={draft.quantity} onChange={quantity => commit({ ...draft, quantity: Math.floor(quantity) })} />
+            <details className="mockup-details">
+              <summary>Medidas de referência</summary>
+              <div className="mockup-pair">
+                <NumberField title="Largura (cm)" min={20} max={110} value={measurements.width} onChange={width => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, width } } })} />
+                <NumberField title="Altura (cm)" min={25} value={measurements.height} onChange={height => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, height } } })} />
+                <NumberField title="Manga (cm)" min={8} max={45} value={measurements.sleeve} onChange={sleeve => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeve } } })} />
+              </div>
+              <p>Use as medidas da peça aberta que vai para produção.</p>
+            </details>
+          </Card>
+
+          <Card title="Cores da peça">
+            <label className="mockup-field"><span>Área a colorir</span>
+              <select value={colorPart} onChange={event => setColorPart(event.target.value as keyof Colors | 'all')}>
+                {Object.entries(COLOR_LABELS).map(([part, label]) => <option key={part} value={part}>{label}</option>)}
+              </select>
+            </label>
+            <div className="mockup-swatches">
+              {SWATCHES.map(([label, hex]) => <button key={hex} type="button" aria-label={label} title={label} aria-pressed={currentColor === hex}
+                style={{ background: hex }} onClick={() => setPieceColor(hex)} />)}
+            </div>
+            <div className="mockup-inline">
+              <input type="color" aria-label="Cor personalizada" value={currentColor} onChange={event => setPieceColor(event.target.value)} />
+              <span>{currentColor.toUpperCase()}</span>
+              <Button size="sm" variant="ghost" onClick={() => commit({ ...draft, colors: { ...draft.colors, [draft.garment]: { ...DEFAULT_COLORS } } })}>Restaurar</Button>
+            </div>
+          </Card>
+
+          <Card title="Inserir arte">
+            <input ref={fileRef} type="file" accept={ACCEPT_ART} aria-label="Arquivo de arte" hidden onChange={event => {
+              addImage(event.target.files?.[0])
+              event.currentTarget.value = ''
+            }} />
+            <Button variant="outline" className="w-full justify-start gap-2" onClick={() => fileRef.current?.click()}><ImagePlus size={17} /> Importar imagem</Button>
+            <label className="mockup-field"><span>Texto da estampa</span>
+              <textarea value={textValue} onChange={event => setTextValue(event.target.value)} placeholder="Digite uma frase ou nome" maxLength={160} rows={2} />
+            </label>
+            <div className="mockup-inline">
+              <select aria-label="Fonte" value={font} onChange={event => setFont(event.target.value as Font)}>
+                {Object.entries(FONT_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+              <input type="color" aria-label="Cor do texto" value={ink} onChange={event => setInk(event.target.value)} />
+            </div>
+            <Button variant="outline" className="w-full justify-start gap-2" disabled={!textValue.trim()} onClick={() => addText(!!editText)}><Type size={16} />{editText ? 'Atualizar texto' : 'Inserir texto'}</Button>
+          </Card>
+        </aside>
+
+        <section className="mockup-stage">
+          <div className="mockup-stage-bar">
+            <div className="mockup-mode" aria-label="Tipo de prévia">
+              <button type="button" aria-pressed={!modeled || isSleeve(view)} onClick={() => setModeled(false)}><Shirt size={15} /> Peça plana</button>
+              <button type="button" aria-pressed={modeled && !isSleeve(view)} disabled={isSleeve(view)} onClick={() => setModeled(true)}><UserRound size={15} /> Com modelo</button>
+            </div>
+            <div className="mockup-inline">
+              <button type="button" className="mockup-icon" title="Desfazer" aria-label="Desfazer" disabled={!history.current.length} onClick={() => undo()}><Undo2 size={17} /></button>
+              <button type="button" className="mockup-icon" title="Refazer" aria-label="Refazer" disabled={!future.current.length} onClick={() => undo(true)}><Redo2 size={17} /></button>
+            </div>
+          </div>
+          <div className="mockup-views" aria-label="Vistas da camiseta">
+            {VIEW_KEYS.map(face => <button type="button" key={face} aria-pressed={face === view} onClick={() => changeView(face)}>
+              {VIEWS[face]} {draft.layers.some(layer => layer.view === face) && <span aria-label="com arte">•</span>}
+            </button>)}
+          </div>
+          <div ref={canvasRef} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`}
+            onPointerMove={moveDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag}
+            onDragOver={event => { event.preventDefault(); setDraggingOver(true) }}
+            onDragLeave={() => setDraggingOver(false)}
+            onDrop={event => { event.preventDefault(); setDraggingOver(false); addImage(event.dataTransfer.files[0]) }}>
+            <GarmentPreview draft={draft} view={view} modeled={modeled} selected={activeId} guides={guides} onPointerDown={startDrag} />
+            {busy && <div className="mockup-loading" role="status">{busy}</div>}
+          </div>
+          <footer className="mockup-stage-footer">
+            <span>Área de aplicação {fmt(dimensions.w)} × {fmt(dimensions.h)} cm</span>
+            <label><input type="checkbox" checked={guides} onChange={event => setGuides(event.target.checked)} /> Guias</label>
+          </footer>
+        </section>
+
+        <aside className="mockup-controls">
+          <Card title="Camadas da vista">
+            {!currentLayers.length && <p>Insira uma imagem ou um texto em {VIEWS[view].toLowerCase()}.</p>}
+            {currentLayers.map(layer => <button type="button" className="mockup-layer" key={layer.id} aria-pressed={layer.id === activeId} onClick={() => selectLayer(layer)}>
+              {layer.text ? <Type size={14} /> : <ImagePlus size={14} />}<span>{layer.name}</span>
+            </button>)}
+            {selected && <div className="mockup-inline">
+              <Button variant="ghost" size="sm" aria-label="Duplicar camada" onClick={() => {
+                const clone = { ...selected, id: crypto.randomUUID(), x: selected.x + 1, y: selected.y + 1 }
+                commit({ ...draft, layers: [...draft.layers, clone] })
+                selectLayer(clone)
+              }}><Copy size={15} /></Button>
+              <Button variant="ghost" size="sm" aria-label="Remover camada" onClick={() => {
+                commit({ ...draft, layers: draft.layers.filter(layer => layer.id !== selected.id) })
+                setActiveId(undefined)
+              }}><Trash2 size={15} /></Button>
+              {editText && <Button variant="ghost" size="sm" onClick={() => setActiveId(undefined)}>Novo texto</Button>}
+            </div>}
+          </Card>
+
+          {selected && <Card title="Medida e posição">
+            <div className="mockup-pair">
+              <NumberField title="Largura (cm)" value={selected.width} onChange={width => patchLayer({ width })} />
+              <NumberField title="Altura (cm)" value={selected.width * selected.ratio} onChange={height => patchLayer({ width: height / selected.ratio })} />
+              <NumberField title="Centro X (cm)" min={-150} value={selected.x} onChange={x => patchLayer({ x })} />
+              <NumberField title="Centro Y (cm)" min={-150} value={selected.y} onChange={y => patchLayer({ y })} />
+              <NumberField title="Rotação (°)" min={-360} max={360} value={selected.angle} onChange={angle => patchLayer({ angle })} />
+            </div>
+            <div className="mockup-presets">
+              <button type="button" onClick={() => placeAt('center')}>Centro</button>
+              <button type="button" onClick={() => placeAt('top')}>{isSleeve(view) ? 'Topo' : view === 'back' ? 'Nuca' : 'Peito central'}</button>
+              {view === 'front' && <button type="button" onClick={() => placeAt('left')}>Peito esquerdo</button>}
+              {view === 'front' && <button type="button" onClick={() => placeAt('right')}>Peito direito</button>}
+              <button type="button" onClick={() => placeAt('bottom')}>Barra</button>
+            </div>
+            {relevantPpi !== undefined && <p className={relevantPpi < 300 ? 'mockup-warning' : ''}>{Math.round(relevantPpi)} PPI efetivos na arte original</p>}
+            {selected.rasterInSvg && <p className="mockup-warning">Este SVG contém uma imagem raster incorporada.</p>}
+            {relevantPpi === undefined && !selected.rasterInSvg && <p>Arte vetorial · proporção travada</p>}
+          </Card>}
+
+          <Card title="Exportar">
+            <label className="mockup-field"><span>Arquivo</span><select aria-label="Arquivo" value={format} onChange={event => setFormat(event.target.value as Format)}>
+              {ART_FORMATS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select></label>
+            <label className="mockup-field"><span>Resolução de produção</span><select aria-label="Resolução de produção" value={ppi} onChange={event => setPpi(Number(event.target.value))}>
+              <option value={300}>300 PPI</option><option value={600}>600 PPI</option>
+            </select></label>
+            {(warnHere || warnings.length > 0) && <p className="mockup-warning" role="status">Ajuste a posição ou a medida em {[...new Set(warnings.map(layer => VIEWS[layer.view]))].join(', ')}. Há artes fora da área ou sobre a abertura da polo.</p>}
+            <Button variant="outline" className="w-full gap-2" disabled={format.startsWith('print') && (!currentLayers.length || warnHere)} onClick={exportFile}><ArrowDownToLine size={16} /> Baixar arquivo</Button>
+            <Button variant="ghost" size="sm" onClick={() => {
+              commit({ ...draft, id: crypto.randomUUID(), title: draft.title ? `${draft.title} (variante)` : '' })
+              toast({ title: 'Variante criada', description: 'Ajuste as cores, a arte e a quantidade para o novo envio.' })
+            }}><Copy className="mr-2 h-3.5 w-3.5" /> Duplicar como variante</Button>
+          </Card>
+        </aside>
+      </fieldset>
+    </main>
+  )
+}

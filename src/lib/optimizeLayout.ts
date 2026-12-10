@@ -43,24 +43,25 @@ export function keepEconomicalLayout(images: GangImage[], pages: PackedPage[], r
 
 export function optimizeLayout(images: GangImage[], height: number, width: number, gap: number,
   currentPages: PackedPage[] = [], onProgress?: (done: number, total: number) => void,
-  currentUnplaced: PackingResult['unplaced'] = []): PackingResult {
+  currentUnplaced: PackingResult['unplaced'] = [], allowsExtension = true): PackingResult {
   const input = prepareRepackInput(images, currentPages, currentUnplaced)
   images = input.images
   currentPages = input.pages
-  const limit = packingHeightLimitCm(height)
+  const limit = packingHeightLimitCm(height, allowsExtension)
   let reported = 0
   const progress = (stage: number) => (done: number, total: number) => {
     reported = Math.max(reported, Math.min(2000, stage * 1000 + Math.floor(done / Math.max(1, total) * 1000)))
     onProgress?.(reported, 2000)
   }
-  const baseline = packImages(images, height, width, gap)
-  const shaped = packImagesByShape(images, baseline, width, height, gap, progress(0))
-  let result = validateLayout(shaped.pages, width, height, gap).length ? baseline : shaped
-  result = keepEconomicalLayout(images, currentPages, result, width, limit, gap)
+  const initialHeight = allowsExtension ? height : height - EXPORT_END_MARGIN_CM
+  const baseline = packImages(images, initialHeight, width, gap)
+  const shaped = packImagesByShape(images, baseline, width, initialHeight, gap, progress(0))
+  let result = validateLayout(shaped.pages, width, initialHeight, gap).length ? baseline : shaped
+  result = keepEconomicalLayout(images, currentPages, result, width, allowsExtension ? limit : initialHeight, gap)
   // A complete single sheet already shorter than the requested length cannot
   // benefit from extending it. Otherwise compare both complete layouts by
   // total consumed film, never extend just to reduce the number of files.
-  if (result.unplaced.length || result.pages.length > 1 || result.pages.some(page => page.usedHeightCm > height + 1e-6)) {
+  if (allowsExtension && (result.unplaced.length || result.pages.length > 1 || result.pages.some(page => page.usedHeightCm > height + 1e-6))) {
     const extended = packImages(images, limit, width, gap)
     const seed = improves(extended, result) ? extended : result
     const candidate = packImagesByShape(images, seed, width, limit, gap, progress(1))

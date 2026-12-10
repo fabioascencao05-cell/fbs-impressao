@@ -2,8 +2,8 @@ import type { GangImage, PackedPage, PlacedItem } from '@/types'
 import type { PackingResult } from './binPacking'
 
 /** Repack the actual copies on the sheet, including individual size edits.
- * Queue changes clear the layout in the store. Missing copies (unplaced on the
- * previous run) still use the queue size; stale/duplicate copies are rejected.
+ * Copies pending placement keep the size in the queue. Copies unplaced on the
+ * previous run may carry individual sizes. Stale/duplicate copies are rejected.
  * Temporary source IDs let both packers keep their existing quantity contract.
  */
 export function prepareRepackInput(images: GangImage[], pages: PackedPage[], unplaced: PackingResult['unplaced'] = []) {

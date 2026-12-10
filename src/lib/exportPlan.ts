@@ -21,7 +21,7 @@ export function exportDpi(page: PackedPage): number {
  * positions, physical sizes, internal gaps and transparent contours. A pixel
  * fringe protects rotated edges; the existing final cutting margin remains.
  */
-export function planUsefulExport(page: PackedPage, widthCm: number, maxHeightCm: number) {
+export function planUsefulExport(page: PackedPage, widthCm: number, maxHeightCm: number, fullWidth = false) {
   const heightCm = sheetHeightCm(page, maxHeightCm, true)
   const dpi = validateExportGeometry(page, widthCm, heightCm)
   const pxPerCm = dpi / 2.54
@@ -33,10 +33,10 @@ export function planUsefulExport(page: PackedPage, widthCm: number, maxHeightCm:
     top = Math.min(top, item.yCm)
     right = Math.max(right, item.xCm + rotatedAabbCm(item.widthCm, item.heightCm, item.angle).wCm)
   }
-  const offsetXPx = Math.max(0, Math.floor(left * plan.pxPerCm) - 1)
+  const offsetXPx = fullWidth ? 0 : Math.max(0, Math.floor(left * plan.pxPerCm) - 1)
   const offsetYPx = Math.max(0, Math.floor(top * plan.pxPerCm) - 1)
   const cropped = { ...plan, offsetXPx, offsetYPx,
-    widthPx: Math.min(plan.widthPx, Math.ceil(right * plan.pxPerCm) + 1) - offsetXPx,
+    widthPx: fullWidth ? plan.widthPx : Math.min(plan.widthPx, Math.ceil(right * plan.pxPerCm) + 1) - offsetXPx,
     heightPx: plan.heightPx - offsetYPx }
   assertExportSize(cropped.widthPx, cropped.heightPx)
   return cropped

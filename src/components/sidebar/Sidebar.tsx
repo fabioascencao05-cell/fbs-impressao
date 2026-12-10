@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Badge } from '@/components/ui/badge'
 import ImageUploadZone from './ImageUploadZone'
+import FilmProfiles from './FilmProfiles'
 import ImageQueueItem from './ImageQueueItem'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { downloadGangSheets } from '@/lib/exportCanvas'
@@ -27,6 +28,9 @@ export default function Sidebar({ onClose }: SidebarProps) {
   const setCanvasWidthCm = useGangSheetStore((s) => s.setCanvasWidthCm)
   const itemGapCm = useGangSheetStore((s) => s.itemGapCm)
   const setItemGapCm = useGangSheetStore((s) => s.setItemGapCm)
+  const billing = useGangSheetStore(state => state.billing)
+  const allowsExtension = useGangSheetStore(state => state.allowsExtension)
+  const fullWidth = useGangSheetStore(state => state.fullWidth)
   const costPerMeter = useGangSheetStore((s) => s.costPerMeter)
   const setCostPerMeter = useGangSheetStore((s) => s.setCostPerMeter)
   const packingProgress = useGangSheetStore((s) => s.packingProgress)
@@ -39,15 +43,17 @@ export default function Sidebar({ onClose }: SidebarProps) {
   const reset = useGangSheetStore((s) => s.reset)
   const [isExporting, setIsExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState(0)
-  const layoutIssues = useMemo(() => validateLayout(pages, canvasWidthCm, packingHeightLimitCm(maxHeightCm), itemGapCm),
-    [pages, canvasWidthCm, maxHeightCm, itemGapCm])
+  const layoutIssues = useMemo(() => validateLayout(pages, canvasWidthCm, packingHeightLimitCm(maxHeightCm, allowsExtension), itemGapCm),
+    [pages, canvasWidthCm, maxHeightCm, itemGapCm, allowsExtension])
 
   const hasLayout = pages.some((p) => p.items.length > 0)
   const dpiValues = pages.filter(page => page.items.length > 0).map(exportDpi)
   const dpiLabel = dpiValues.length ? `${Math.min(...dpiValues)}${Math.max(...dpiValues) === Math.min(...dpiValues) ? '' : `–${Math.max(...dpiValues)}`} DPI` : '300+ DPI'
   const totalUnits = images.reduce((n, img) => n + img.quantity, 0)
-  const layoutStats = useMemo(() => calculateConsumption(pages, canvasWidthCm, costPerMeter),
-    [pages, canvasWidthCm, costPerMeter])
+  const layoutStats = useMemo(() => calculateConsumption(pages, canvasWidthCm, costPerMeter, billing),
+    [pages, canvasWidthCm, costPerMeter, billing])
+  const pendingCopies = Math.max(0, totalUnits - layoutStats.units)
+  const blockingIssue = layoutIssues.find(issue => issue.type !== 'insufficient-gap')
   const requested = useMemo(() => requestedImageTotals(images), [images])
 
   const handleGenerateLayout = async () => {
@@ -78,7 +84,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
   }
 
   const handleDownload = async () => {
-    if (unplacedImages.length > 0) {
+    if (pendingCopies > 0) {
       toast({ variant: 'destructive', title: 'Ainda há artes sem posição', description: 'Ajuste as medidas ou a altura máxima e gere o layout de novo antes de baixar.' })
       return
     }
@@ -86,7 +92,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
     setExportProgress(0)
     try {
       const warnings = await downloadGangSheets(pages, canvasWidthCm, maxHeightCm, itemGapCm,
-        (done, total) => setExportProgress(Math.round(done / total * 100)))
+        (done, total) => setExportProgress(Math.round(done / total * 100)), { allowsExtension, fullWidth })
       const pageCount = pages.filter((p) => p.items.length > 0).length
       toast({
         title: warnings.length ? 'Arquivo baixado — confira o espaço de corte' : 'Exportação concluída',
@@ -172,7 +178,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
               </div>
               <div className="min-w-0 space-y-0.5">
                 <Label htmlFor="cost-meter" className="truncate" title="Custo por metro linear (R$)">
-                  Custo/metro (R$)
+                  {billing.unit === 'meter' ? 'Custo/metro (R$)' : 'Custo/folha (R$)'}
                 </Label>
                 <Input
                   id="cost-meter"
@@ -185,10 +191,10 @@ export default function Sidebar({ onClose }: SidebarProps) {
                 />
               </div>
             </div>
-            <p className="text-[10px] leading-relaxed text-muted-foreground">Área disponível: {canvasWidthCm} × {maxHeightCm} cm. O custo considera somente o comprimento ocupado, incluindo espaços e margem final de 0,1 cm.</p>
-            <p className="text-[10px] leading-relaxed text-muted-foreground">Ao otimizar, pode usar até {MAX_AUTO_EXTENSION_CM} cm extras por folha se economizar filme. O comprimento e o custo reais aparecem na montagem.</p>
+            <p className="text-[10px] leading-relaxed text-muted-foreground">Área disponível: {canvasWidthCm} × {maxHeightCm} cm. Margem final de 0,1 cm.</p>
+            {allowsExtension && <p className="text-[10px] leading-relaxed text-muted-foreground">Otimização com até {MAX_AUTO_EXTENSION_CM} cm extras por folha.</p>}
             <p className="text-[10px] leading-relaxed text-muted-foreground">O encaixe respeita todas as cores visíveis, inclusive branco, e aproveita os vãos transparentes entre os contornos.</p>
-            <p className="text-[10px] text-muted-foreground">O PNG baixa somente a área útil, com fundo transparente e a margem final de corte.</p>
+            <FilmProfiles />
           </div>
         </div>
 
@@ -246,6 +252,9 @@ export default function Sidebar({ onClose }: SidebarProps) {
           </p>
         )}
         {packingError && <p role="alert" className="text-xs text-destructive">{packingError} Tente otimizar novamente.</p>}
+        {pendingCopies > 0 && hasLayout && unplacedImages.length === 0 && (
+          <p role="status" className="text-center text-xs text-amber-700 dark:text-amber-300">{pendingCopies} cópia(s) aguardando encaixe.</p>
+        )}
         {unplacedImages.length > 0 && (
           <p className="rounded-md bg-destructive/10 px-2 py-1 text-center text-[11px] font-medium text-destructive">
             {unplacedImages.length} cópia(s) não couberam na folha atual.
@@ -264,20 +273,18 @@ export default function Sidebar({ onClose }: SidebarProps) {
         </p>
         {packingProgress && <Button variant="outline" className="w-full" onClick={cancelPacking}>Cancelar otimização</Button>}
         {layoutIssues.length > 0 && <p className="rounded-md bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-300" role="status">
-          {layoutIssues.some((issue) => issue.type === 'outside-sheet')
-            ? 'Há uma arte fora da folha. Mova-a para dentro antes de baixar.'
-            : 'Há artes sobrepostas ou com pouco espaço de corte. Confira a montagem; o download mantém tudo como está.'}
+          {blockingIssue?.message ?? 'Há pouco espaço de corte entre algumas artes. Confira antes de baixar.'}
         </p>}
         <Button
           className="w-full"
           variant="secondary"
-          disabled={!hasLayout || isExporting || !!packingProgress || unplacedImages.length > 0}
+          disabled={!hasLayout || isExporting || !!packingProgress || pendingCopies > 0 || !!blockingIssue}
           onClick={handleDownload}
         >
           <Download className="h-4 w-4" />
           {isExporting ? `Exportando ${exportProgress}%...` : `Download PNG · ${dpiLabel}`}
         </Button>
-        <p className="text-center text-[10px] text-muted-foreground">Área útil · PNG transparente · resolução original, mínimo 300 DPI · mantém medidas e montagem.</p>
+        <p className="text-center text-[10px] text-muted-foreground">{fullWidth ? 'Largura total do filme' : 'Área útil'} · PNG transparente · mínimo 300 DPI.</p>
       </div>
     </aside>
   )

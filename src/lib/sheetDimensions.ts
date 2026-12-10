@@ -5,8 +5,8 @@ import { rotatedAabbCm } from './geometry'
 export const MAX_AUTO_EXTENSION_CM = 15
 
 /** The automatic allowance includes the final cutting margin. */
-export function packingHeightLimitCm(requestedHeightCm: number): number {
-  return requestedHeightCm + MAX_AUTO_EXTENSION_CM - EXPORT_END_MARGIN_CM
+export function packingHeightLimitCm(requestedHeightCm: number, allowsExtension = true): number {
+  return allowsExtension ? requestedHeightCm + MAX_AUTO_EXTENSION_CM - EXPORT_END_MARGIN_CM : requestedHeightCm
 }
 
 /** Match the preview and manual drop coordinates to the actual chosen sheet. */

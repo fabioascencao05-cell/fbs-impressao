@@ -21,8 +21,11 @@ export default function ImageQueueItem({ image }: { image: GangImage }) {
     image.contentWidthPx,
     placedWidthsCm.length > 0 ? placedWidthsCm : [image.widthCm]
   )
-  const isPrintReady = isVector || isPrintReadyDpi(effectiveDpi)
-  const qualityLabel = isVector
+  const sourcePpi = image.effectivePpi === undefined ? undefined : image.effectivePpi * image.widthCm / Math.max(...placedWidthsCm, image.widthCm)
+  const isPrintReady = sourcePpi !== undefined ? isPrintReadyDpi(sourcePpi) : isVector || isPrintReadyDpi(effectiveDpi)
+  const qualityLabel = sourcePpi !== undefined
+    ? `${Math.round(sourcePpi)} PPI efetivos na matriz${isPrintReady ? '' : ' · nitidez limitada'}`
+    : isVector
     ? 'SVG · PNG final a 300+ DPI'
     : isPrintReady
       ? `Original preservado · ${Math.round(effectiveDpi)} DPI`

@@ -7,6 +7,7 @@ import { readOccupancyMask } from '@/lib/shapeMask'
 import { readImageResolutionDpi } from '@/lib/imageResolution'
 import { defaultPrintWidthCm } from '@/lib/printQuality'
 import { clampPlacement } from '@/lib/pageEditing'
+import { DEFAULT_BILLING, type FilmBilling, type FilmProfile } from '@/lib/filmBilling'
 import { pageWorkspaceHeightCm } from '@/lib/sheetDimensions'
 import {
   DEFAULT_CANVAS_WIDTH_CM,
@@ -18,6 +19,16 @@ import {
 import type { GangImage, PackedPage, PlacedItem } from '@/types'
 
 const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])
+
+export interface SheetImport {
+  file: File
+  widthCm: number
+  quantity: number
+  transferKey: string
+  transferGroup?: string
+  transferFingerprint?: string
+  effectivePpi?: number
+}
 
 interface GangSheetState {
   images: GangImage[]
@@ -34,8 +45,12 @@ interface GangSheetState {
   zoom: number
   sheetBackgroundColor: string
   costPerMeter: number
+  allowsExtension: boolean
+  fullWidth: boolean
+  billing: FilmBilling
+  applyFilmProfile: (profile: FilmProfile) => void
 
-  addImages: (files: File[]) => Promise<{ added: number; skipped: number }>
+  addImages: (files: File[], prepared?: SheetImport[]) => Promise<{ added: number; skipped: number }>
   removeImage: (id: string) => void
   updateQuantity: (id: string, quantity: number) => void
   updateWidthCm: (id: string, widthCm: number) => void
@@ -93,6 +108,19 @@ const clearedLayout = () => ({
   packingError: null,
 })
 
+function updatePendingCopies(state: GangSheetState, changed: Set<string>, keepCopies = 0) {
+  let remaining = keepCopies
+  const pages = changed.size ? state.pages.map(page => {
+    const items = page.items.filter(item => !changed.has(item.sourceImageId) || remaining-- > 0)
+    return { ...page, items, usedHeightCm: computeUsedHeightCm(items) }
+  }).filter(page => page.items.length > 0) : state.pages
+  return {
+    ...clearedLayout(),
+    pages,
+    unplacedImages: state.unplacedImages.filter(item => !changed.has(item.sourceImageId)),
+  }
+}
+
 let activeWorker: Worker | null = null
 let activeResolve: ((finished: boolean) => void) | null = null
 function stopWorker() {
@@ -117,23 +145,42 @@ export const useGangSheetStore = create<GangSheetState>((set, get) => ({
   zoom: 1,
   sheetBackgroundColor: '#ffffff',
   costPerMeter: 55,
+  allowsExtension: true,
+  fullWidth: false,
+  billing: DEFAULT_BILLING,
+
+  applyFilmProfile: (profile) => {
+    const state = get()
+    const geometryChanged = state.canvasWidthCm !== profile.widthCm || state.maxHeightCm !== profile.heightCm
+      || state.itemGapCm !== profile.gapCm || state.allowsExtension !== profile.allowsExtension
+    if (geometryChanged) stopWorker()
+    set({
+      canvasWidthCm: profile.widthCm, maxHeightCm: profile.heightCm, itemGapCm: profile.gapCm,
+      costPerMeter: profile.rate, allowsExtension: profile.allowsExtension, fullWidth: profile.fullWidth, billing: profile.billing,
+      ...(geometryChanged ? clearedLayout() : {}),
+    })
+  },
   packingError: null,
 
-  addImages: async (files) => {
-    const accepted = files.filter((f) => ACCEPTED_TYPES.has(f.type))
-    let skipped = files.length - accepted.length
+  addImages: async (files, prepared) => {
+    const input = prepared ? prepared.map(art => ({ file: art.file, art })) : files.map(file => ({ file, art: undefined }))
+    const accepted = input.filter(({ file }) => ACCEPTED_TYPES.has(file.type))
+    let skipped = input.length - accepted.length
     const newImages: GangImage[] = []
 
     // Decode a few files at a time. This handles a large drag-and-drop batch
     // quickly without exhausting the browser with hundreds of canvases at once.
     for (let start = 0; start < accepted.length; start += 4) {
       const batch = await Promise.all(
-        accepted.slice(start, start + 4).map(async (file): Promise<GangImage | null> => {
+        accepted.slice(start, start + 4).map(async ({ file, art }): Promise<GangImage | null> => {
           try {
-            const [box, sourceDpi] = await Promise.all([computeContentBox(file), readImageResolutionDpi(file)])
+            const [content, sourceDpi] = await Promise.all([computeContentBox(file), readImageResolutionDpi(file)])
+            // The prepared transfer already has a print-sized viewBox.
+            const box = art ? { ...content, xPx: 0, yPx: 0, widthPx: content.naturalWidthPx, heightPx: content.naturalHeightPx } : content
             const occupancyMask = await readOccupancyMask(file, box)
             const aspectRatio = box.heightPx / box.widthPx
-            const widthCm = sourceDpi ? box.widthPx / sourceDpi * 2.54 : defaultPrintWidthCm(box.widthPx)
+            const widthCm = art?.widthCm ?? (sourceDpi ? box.widthPx / sourceDpi * 2.54 : defaultPrintWidthCm(box.widthPx))
+            if (!(widthCm > 0 && Number.isFinite(widthCm)) || (art && (!Number.isSafeInteger(art.quantity) || art.quantity < 1))) throw new Error('Medida ou quantidade inválida.')
             const image: GangImage = {
               id: crypto.randomUUID(),
               file,
@@ -141,7 +188,11 @@ export const useGangSheetStore = create<GangSheetState>((set, get) => ({
               naturalWidthPx: box.naturalWidthPx,
               naturalHeightPx: box.naturalHeightPx,
               aspectRatio,
-              quantity: 1,
+              quantity: art?.quantity ?? 1,
+              transferKey: art?.transferKey,
+              transferGroup: art?.transferGroup,
+              transferFingerprint: art?.transferFingerprint,
+              effectivePpi: art?.effectivePpi,
               sourceDpi,
               occupancyMask: occupancyMask ?? undefined,
               widthCm,
@@ -161,9 +212,34 @@ export const useGangSheetStore = create<GangSheetState>((set, get) => ({
       newImages.push(...batch.filter((image): image is GangImage => image !== null))
     }
 
-    if (!newImages.length) return { added: 0, skipped }
-    stopWorker()
-    set((state) => ({ images: [...state.images, ...newImages], ...clearedLayout() }))
+    if (!newImages.length || (prepared && newImages.length !== input.length)) {
+      newImages.forEach(image => URL.revokeObjectURL(image.previewUrl))
+      return { added: 0, skipped: input.length }
+    }
+    set((state) => {
+      const byKey = new Map(newImages.filter(image => image.transferKey).map(image => [image.transferKey, image]))
+      const groups = new Set(newImages.map(image => image.transferGroup).filter(Boolean))
+      const unchanged = new Set<GangImage>()
+      const replaced = state.images.filter(image => {
+        const next = byKey.get(image.transferKey)
+        if (next && next.transferFingerprint && next.transferFingerprint === image.transferFingerprint
+          && next.quantity === image.quantity && next.widthCm === image.widthCm) {
+          unchanged.add(next)
+          return false
+        }
+        return !!next || (!!image.transferGroup && groups.has(image.transferGroup))
+      })
+      unchanged.forEach(image => URL.revokeObjectURL(image.previewUrl))
+      const inserts = newImages.filter(image => !unchanged.has(image))
+      if (!inserts.length && !replaced.length) return state
+      stopWorker()
+      replaced.forEach(image => URL.revokeObjectURL(image.previewUrl))
+      const replacedIds = new Set(replaced.map(image => image.id))
+      return {
+        images: [...state.images.filter(image => !replacedIds.has(image.id)), ...inserts],
+        ...updatePendingCopies(state, replacedIds),
+      }
+    })
     return { added: newImages.length, skipped }
   },
 
@@ -190,24 +266,27 @@ export const useGangSheetStore = create<GangSheetState>((set, get) => ({
   },
 
   updateQuantity: (id, quantity) => {
+    const current = get().images.find(image => image.id === id)
+    if (!current || !Number.isFinite(quantity)) return
+    const next = Math.max(1, Math.floor(quantity))
+    if (next === current.quantity) return
     stopWorker()
-    set((state) => ({
-      images: state.images.map((img) =>
-        img.id === id ? { ...img, quantity: Number.isFinite(quantity) ? Math.max(1, Math.floor(quantity)) : img.quantity } : img
-      ),
-      ...clearedLayout(),
+    set(state => ({
+      images: state.images.map(image => image.id === id ? { ...image, quantity: next } : image),
+      ...updatePendingCopies(state, new Set([id]), next),
     }))
   },
 
   updateWidthCm: (id, widthCm) => {
+    const current = get().images.find(image => image.id === id)
+    if (!current || !Number.isFinite(widthCm) || widthCm <= 0 || widthCm === current.widthCm) return
     stopWorker()
-    set((state) => ({
-      images: state.images.map((img) =>
-        img.id === id && Number.isFinite(widthCm) && widthCm > 0
-          ? { ...img, widthCm, heightCm: widthCm * img.aspectRatio }
-          : img
-      ),
-      ...clearedLayout(),
+    set(state => ({
+      images: state.images.map(image => image.id === id ? {
+        ...image, widthCm, heightCm: widthCm * image.aspectRatio,
+        effectivePpi: image.effectivePpi === undefined ? undefined : image.effectivePpi * image.widthCm / widthCm,
+      } : image),
+      ...updatePendingCopies(state, new Set([id])),
     }))
   },
 
@@ -235,7 +314,7 @@ export const useGangSheetStore = create<GangSheetState>((set, get) => ({
 
   generateLayout: () => {
     stopWorker()
-    const { images, maxHeightCm, canvasWidthCm, itemGapCm, pages, unplacedImages } = get()
+    const { images, maxHeightCm, canvasWidthCm, itemGapCm, pages, unplacedImages, allowsExtension } = get()
     if (!images.length) { set(clearedLayout()); return Promise.resolve(false) }
     set({ packingProgress: { done: 0, total: 1 }, packingError: null })
     return new Promise<boolean>((resolve, reject) => {
@@ -275,7 +354,7 @@ export const useGangSheetStore = create<GangSheetState>((set, get) => ({
       // Files are only decoded on upload. The worker needs geometry and alpha,
       // not another structured clone of every original image file.
       try {
-        worker.postMessage({ images: images.map(image => ({ ...image, file: undefined })), maxHeightCm, canvasWidthCm, itemGapCm, currentPages: pages, currentUnplaced: unplacedImages })
+        worker.postMessage({ images: images.map(image => ({ ...image, file: undefined })), maxHeightCm, canvasWidthCm, itemGapCm, currentPages: pages, currentUnplaced: unplacedImages, allowsExtension })
       } catch (error) {
         activeResolve = null
         stopWorker()
