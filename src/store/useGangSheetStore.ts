@@ -22,9 +22,10 @@ const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/
 
 export interface SheetImport {
   file: File
-  widthCm: number
+  widthCm?: number
   quantity: number
   transferKey: string
+  trimToContent?: boolean
   transferGroup?: string
   transferFingerprint?: string
   effectivePpi?: number
@@ -177,7 +178,7 @@ export const useGangSheetStore = create<GangSheetState>((set, get) => ({
             const [content, sourceDpi] = await Promise.all([computeContentBox(file), readImageResolutionDpi(file)])
             if (content.empty) throw new Error('A arte está inteiramente transparente.')
             // The prepared transfer already has a print-sized viewBox.
-            const box = art ? { ...content, xPx: 0, yPx: 0, widthPx: content.naturalWidthPx, heightPx: content.naturalHeightPx } : content
+            const box = art && !art.trimToContent ? { ...content, xPx: 0, yPx: 0, widthPx: content.naturalWidthPx, heightPx: content.naturalHeightPx } : content
             const occupancyMask = await readOccupancyMask(file, box)
             const aspectRatio = box.heightPx / box.widthPx
             const widthCm = art?.widthCm ?? (sourceDpi ? box.widthPx / sourceDpi * 2.54 : defaultPrintWidthCm(box.widthPx))

@@ -1,7 +1,7 @@
 import DOMPurify from 'dompurify'
 import { computeContentBox } from '@/lib/trimImage'
 import { rotatedAabbCm } from '@/lib/geometry'
-import type { Layer, Font } from './draft'
+import type { Layer, Font, TextAlignment } from './draft'
 import { GARMENTS, POLO_PLACKET, VIEWS, type Garment, type Rect, type View } from './garments'
 import inter from '@fontsource/inter/files/inter-latin-700-normal.woff?url'
 import archivo from '@fontsource/archivo-black/files/archivo-black-latin-400-normal.woff?url'
@@ -114,7 +114,7 @@ export async function importArtwork(original: File): Promise<Pick<Layer, 'name' 
   }
 }
 
-export async function vectorText(value: string, font: Font, color: string) {
+export async function vectorText(value: string, font: Font, color: string, alignment: TextAlignment = 'left', lineSpacing = 1.2) {
   const text = value.trim()
   if (!text) throw new Error('Digite o texto da estampa.')
   let pending = FONT_CACHE.get(font)
@@ -127,7 +127,14 @@ export async function vectorText(value: string, font: Font, color: string) {
   const face = await pending
   if ([...text].some(letter => !/\s/.test(letter) && face.charToGlyphIndex(letter) === 0))
     throw new Error('A fonte escolhida não tem um dos caracteres digitados.')
-  const paths = text.split('\n').map((line, index) => face.getPath(line, 0, index * 120, 100))
+  const lines = text.split('\n')
+  const widths = lines.map(line => face.getAdvanceWidth(line, 100))
+  const maxWidth = Math.max(...widths)
+  const paths = lines.map((line, index) => {
+    const remaining = maxWidth - widths[index]
+    const offset = alignment === 'center' ? remaining / 2 : alignment === 'right' ? remaining : 0
+    return face.getPath(line, offset, index * 100 * lineSpacing, 100)
+  })
   const boxes = paths.map(path => path.getBoundingBox())
   const x = Math.min(...boxes.map(box => box.x1))
   const y = Math.min(...boxes.map(box => box.y1))
@@ -137,7 +144,7 @@ export async function vectorText(value: string, font: Font, color: string) {
   const safeColor = /^#[\da-f]{6}$/i.test(color) ? color : '#17171a'
   return {
     name: text.split('\n')[0], artwork: svgWithBounds(paths.map(path => `<path fill="${safeColor}" d="${path.toPathData(4)}"/>`).join(''), { x, y, w, h }),
-    ratio: h / w, text: { value, font, color: safeColor },
+    ratio: h / w, text: { value, font, color: safeColor, alignment, lineSpacing },
   }
 }
 

@@ -7,12 +7,13 @@ import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, vectorText } from './artwork'
-import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer } from './draft'
+import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, VIEW_KEYS, VIEWS, type Garment, type View } from './garments'
+import type { renderApproval } from './downloads'
 import { GarmentPreview } from './GarmentPreview'
 import './mockup.css'
 
-const COLOR_LABELS = { all: 'Peça inteira', body: 'Corpo', collar: 'Gola', left: 'Manga esquerda', right: 'Manga direita', trim: 'Frisos e botões' } as const
+const COLOR_LABELS = { all: 'Peça inteira', body: 'Corpo', collar: 'Gola', left: 'Manga esquerda', right: 'Manga direita', trim: 'Frisos', cuffs: 'Punhos', buttons: 'Botões' } as const
 const SWATCHES = [
   ['Branco', '#f7f7f7'], ['Preto', '#19191a'], ['Off-white', '#eee4ce'], ['Marrom', '#573727'],
   ['Marinho', '#1a2b4a'], ['Turquesa', '#10d4d5'], ['Verde', '#214535'], ['Amarelo', '#e7b82a'], ['Vermelho', '#ad263c'],
@@ -76,21 +77,32 @@ export default function MockupWorkspace() {
   const [loaded, setLoaded] = useState(false)
   const [storageFailed, setStorageFailed] = useState(false)
   const [view, setView] = useState<View>('front')
-  const [modeled, setModeled] = useState(false)
+  const modeled = draft.modeled ?? false
   const [guides, setGuides] = useState(false)
   const [activeId, setActiveId] = useState<string>()
   const [colorPart, setColorPart] = useState<keyof typeof COLOR_LABELS>('all')
   const [textValue, setTextValue] = useState('')
   const [font, setFont] = useState<Font>('archivo')
+  const [alignment, setAlignment] = useState<TextAlignment>('left')
+  const [lineSpacing, setLineSpacing] = useState(1.2)
   const [ink, setInk] = useState(DEFAULT_INK)
   const [ppi, setPpi] = useState(300)
-  const [format, setFormat] = useState<Format>('approval-zip')
+  const [scaleWithSize, setScaleWithSize] = useState(false)
+  const [format, setFormat] = useState<Format>('approval-png')
+  const approvalDialog = useRef<HTMLDialogElement>(null)
+  const [approval, setApproval] = useState<{ url: string; proof: Awaited<ReturnType<typeof renderApproval>> }>()
+  useEffect(() => {
+    if (!approval) return
+    approvalDialog.current?.showModal()
+    return () => URL.revokeObjectURL(approval.url)
+  }, [approval])
   const [batch, setBatch] = useState<{ art: Awaited<ReturnType<typeof importArtwork>>; face: View | '' }[]>([])
   const [importErrors, setImportErrors] = useState<string[]>([])
   const [textError, setTextError] = useState('')
   const [busy, setBusy] = useState('')
   const [draggingOver, setDraggingOver] = useState(false)
   const history = useRef<Draft[]>([])
+  const textHistory = useRef(false)
   const future = useRef<Draft[]>([])
   const drag = useRef<Drag>()
   const fileRef = useRef<HTMLInputElement>(null)
@@ -101,24 +113,32 @@ export default function MockupWorkspace() {
   const measurements = draft.sizes[draft.garment]
   const colors = draft.colors[draft.garment]
   const dimensions = sizeFor(measurements, view)
-  const selectedPart = colorPart === 'trim' && draft.garment !== 'polo' ? 'all' : colorPart
-  const currentColor = selectedPart === 'trim' ? draft.colors.polo.trim ?? colors.collar : colors[selectedPart === 'all' ? 'body' : selectedPart]
+  const finish = colorPart === 'trim' || colorPart === 'cuffs' || colorPart === 'buttons'
+  const selectedPart = finish && draft.garment !== 'polo' ? 'all' : colorPart
+  const currentColor = selectedPart === 'trim' || selectedPart === 'cuffs' || selectedPart === 'buttons'
+    ? draft.colors.polo[selectedPart] ?? draft.colors.polo.trim ?? colors.collar
+    : colors[selectedPart === 'all' ? 'body' : selectedPart]
   const currentLayers = draft.layers.filter(layer => layer.view === view)
   const selected = currentLayers.find(layer => layer.id === activeId)
   const editText = selected?.text
-  const pendingText = !!editText && (editText.value !== textValue || editText.font !== font || editText.color !== ink)
+  const pendingText = !!editText && (editText.value !== textValue || editText.font !== font || editText.color !== ink || (editText.alignment ?? 'left') !== alignment || (editText.lineSpacing ?? 1.2) !== lineSpacing)
   useEffect(() => {
     if (!selected || !pendingText || !textValue.trim()) return
     let alive = true
     const timer = window.setTimeout(() => {
-      void vectorText(textValue, font, ink).then(result => {
+      void vectorText(textValue, font, ink, alignment, lineSpacing).then(result => {
         if (!alive) return
         setTextError('')
-        setDraft(state => ({ ...state, layers: state.layers.map(layer => layer.id === selected.id ? { ...layer, ...result } : layer) }))
+        if (!textHistory.current) {
+          history.current = [...history.current.slice(-23), draft]
+          future.current = []
+          textHistory.current = true
+        }
+        setDraft(state => ({ ...state, revision: (state.revision ?? 1) + 1, updatedAt: Date.now(), layers: state.layers.map(layer => layer.id === selected.id ? { ...layer, ...result } : layer) }))
       }, error => { if (alive) setTextError(error instanceof Error ? error.message : String(error)) })
     }, 180)
     return () => { alive = false; window.clearTimeout(timer) }
-  }, [selected, pendingText, textValue, font, ink])
+  }, [draft, selected, pendingText, textValue, font, ink, alignment, lineSpacing])
 
   const relevantPpi = selected ? layerPpi(selected) : undefined
   const warnings = draft.layers.filter(layer => outsidePrintArea(layer, sizeFor(measurements, layer.view), draft.garment))
@@ -134,7 +154,7 @@ export default function MockupWorkspace() {
 
   const commit = (next: Draft) => {
     remember(draft)
-    setDraft(next)
+    setDraft({ ...next, revision: (draft.revision ?? 1) + 1, updatedAt: Date.now() })
   }
 
   useEffect(() => {
@@ -153,7 +173,7 @@ export default function MockupWorkspace() {
           if (!alive) return
           const size = sizeFor(next.sizes[next.garment], 'front')
           const layer = { ...art, id: crypto.randomUUID(), view: 'front' as const, x: size.w / 2, y: size.h / 3,
-            angle: 0, width: Math.min(18, size.w * .65, size.h * .5 / art.ratio) }
+            angle: 0, width: incoming.widthCm ?? Math.min(18, size.w * .65, size.h * .5 / art.ratio) }
           next.layers = [...next.layers, layer]
           setActiveId(layer.id)
         } catch (error) {
@@ -181,6 +201,7 @@ export default function MockupWorkspace() {
   }, [])
 
   const clearTextSelection = useCallback(() => {
+    textHistory.current = false
     setActiveId(undefined)
     setTextValue('')
     setTextError('')
@@ -189,7 +210,7 @@ export default function MockupWorkspace() {
   const removeLayer = useCallback((id: string) => {
     history.current = [...history.current.slice(-23), draft]
     future.current = []
-    setDraft({ ...draft, layers: draft.layers.filter(layer => layer.id !== id) })
+    setDraft({ ...draft, revision: (draft.revision ?? 1) + 1, updatedAt: Date.now(), layers: draft.layers.filter(layer => layer.id !== id) })
     clearTextSelection()
   }, [draft, clearTextSelection])
 
@@ -203,12 +224,23 @@ export default function MockupWorkspace() {
   }
 
   function selectLayer(layer: Layer) {
-    if (layer.id === activeId || pendingText) return
+    if (layer.id === activeId) return
+    if (pendingText) {
+      addText(true, () => applySelection(layer))
+      return
+    }
+    applySelection(layer)
+  }
+
+  function applySelection(layer: Layer) {
+    textHistory.current = false
     setTextError('')
     setActiveId(layer.id)
     setTextValue(layer.text?.value ?? '')
     setFont(layer.text?.font ?? 'archivo')
     setInk(layer.text?.color ?? DEFAULT_INK)
+    setAlignment(layer.text?.alignment ?? 'left')
+    setLineSpacing(layer.text?.lineSpacing ?? 1.2)
   }
 
   function addLayer(art: Pick<Layer, 'name' | 'artwork' | 'ratio' | 'pixels' | 'text' | 'rasterInSvg'>, width: number) {
@@ -268,7 +300,7 @@ export default function MockupWorkspace() {
   function addText(update: boolean, after?: () => void) {
     void action('Preparando texto…', async () => {
       try {
-        const result = await vectorText(textValue, font, ink)
+        const result = await vectorText(textValue, font, ink, alignment, lineSpacing)
         if (update) patchLayer(result)
         else addLayer(result, isSleeve(view) ? 8 : 14)
         setTextError('')
@@ -281,7 +313,7 @@ export default function MockupWorkspace() {
 
   function setPieceColor(hex: string) {
     const next = selectedPart === 'all'
-      ? { body: hex, collar: hex, left: hex, right: hex, ...(draft.garment === 'polo' ? { trim: hex } : {}) }
+      ? { body: hex, collar: hex, left: hex, right: hex, ...(draft.garment === 'polo' ? { trim: hex, cuffs: hex, buttons: hex } : {}) }
       : { ...colors, [selectedPart]: hex }
     commit({ ...draft, colors: { ...draft.colors, [draft.garment]: next } })
   }
@@ -299,7 +331,7 @@ export default function MockupWorkspace() {
     const item = from.pop()
     if (!item) return
     to.push(draft)
-    setDraft(item)
+    setDraft({ ...item, revision: (draft.revision ?? 1) + 1, updatedAt: Date.now() })
     clearTextSelection()
   }, [draft, clearTextSelection])
 
@@ -351,7 +383,10 @@ export default function MockupWorkspace() {
   }
 
   function stopDrag() {
-    if (drag.current?.moved) remember(drag.current.original)
+    if (drag.current?.moved) {
+      remember(drag.current.original)
+      setDraft(state => ({ ...state, revision: (state.revision ?? 1) + 1, updatedAt: Date.now() }))
+    }
     drag.current = undefined
   }
 
@@ -434,12 +469,19 @@ export default function MockupWorkspace() {
                   ...draft,
                   ...(draft.garment === 'polo' ? { poloFit: event.target.value.startsWith('Feminina') ? 'fitted' : 'regular' } as const : {}),
                   sizes: { ...draft.sizes, [draft.garment]: { ...measurements, width: size[0], height: size[1] } },
+                  layers: draft.layers.map(layer => {
+                    const before = sizeFor(measurements, layer.view)
+                    const after = sizeFor({ ...measurements, width: size[0], height: size[1] }, layer.view)
+                    return { ...layer, x: layer.x * after.w / before.w, y: layer.y * after.h / before.h,
+                      width: scaleWithSize ? layer.width * Math.min(after.w / before.w, after.h / before.h) : layer.width }
+                  }),
                 })
               }}>
                 <option value="" disabled>Personalizado</option>
                 {Object.entries(SIZE_CHART[draft.garment]).map(([name,[w,h]]) => <option value={name} key={name}>{name} · {w} × {h} cm</option>)}
               </select>
             </label>
+            <label className="mockup-inline"><input type="checkbox" checked={scaleWithSize} onChange={event => setScaleWithSize(event.target.checked)} /> Redimensionar artes ao trocar tamanho</label>
             <NumberField title="Quantidade de camisetas" integer min={1} max={10000} value={draft.quantity} onChange={quantity => commit({ ...draft, quantity })} />
             <details className="mockup-details">
               <summary>Medidas de referência</summary>
@@ -448,14 +490,19 @@ export default function MockupWorkspace() {
                 <NumberField title="Altura (cm)" min={25} value={measurements.height} onChange={height => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, height } } })} />
                 <NumberField title="Manga (cm)" min={8} max={45} value={measurements.sleeve} onChange={sleeve => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeve } } })} />
               </div>
-              <p>Use as medidas da peça aberta que vai para produção.</p>
+              <div className="mockup-pair">
+                <NumberField title="Área útil da manga — largura (cm)" min={1} max={45} value={sizeFor(measurements, 'left').w} onChange={sleeveWidth => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeveWidth } } })} />
+                <NumberField title="Área útil da manga — altura (cm)" min={1} max={45} value={sizeFor(measurements, 'left').h} onChange={sleeveHeight => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeveHeight } } })} />
+              </div>
+              <NumberField title="Margem da área até a barra da manga (cm)" min={0} max={20} value={measurements.sleeveHemGap ?? 0} onChange={sleeveHemGap => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeveHemGap } } })} />
+              <p>Use a peça aberta. {measurements.sleeveWidth && measurements.sleeveHeight ? 'Área útil informada para as mangas.' : 'A área útil das mangas é estimada até você informar largura e altura medidas.'}</p>
             </details>
           </Card>
 
           <Card title="Cores da peça">
             <label className="mockup-field"><span>Área a colorir</span>
               <select value={selectedPart} onChange={event => setColorPart(event.target.value as keyof typeof COLOR_LABELS)}>
-                {Object.entries(COLOR_LABELS).filter(([part]) => part !== 'trim' || draft.garment === 'polo').map(([part, label]) => <option key={part} value={part}>{label}</option>)}
+                {Object.entries(COLOR_LABELS).filter(([part]) => !['trim', 'cuffs', 'buttons'].includes(part) || draft.garment === 'polo').map(([part, label]) => <option key={part} value={part}>{label}</option>)}
               </select>
             </label>
             {draft.garment === 'polo' && <Button variant="outline" size="sm" onClick={() =>
@@ -498,6 +545,14 @@ export default function MockupWorkspace() {
               </select>
               <input type="color" aria-label="Cor do texto" value={ink} onChange={event => setInk(event.target.value)} />
             </div>
+            <div className="mockup-pair">
+              <label className="mockup-field"><span>Alinhamento do texto</span>
+                <select value={alignment} onChange={event => setAlignment(event.target.value as TextAlignment)}>
+                  <option value="left">Esquerda</option><option value="center">Centro</option><option value="right">Direita</option>
+                </select>
+              </label>
+              <NumberField title="Entrelinhas" min={0.8} max={3} value={lineSpacing} onChange={setLineSpacing} />
+            </div>
             <Button variant="outline" className="w-full justify-start gap-2" disabled={!textValue.trim()} onClick={() => addText(!!editText)}><Type size={16} />{editText ? 'Atualizar texto' : 'Inserir texto'}</Button>
             {textError && <p role="alert">{textError}</p>}
           </Card>
@@ -506,8 +561,8 @@ export default function MockupWorkspace() {
         <section className="mockup-stage">
           <div className="mockup-stage-bar">
             <div className="mockup-mode" aria-label="Tipo de prévia">
-              <button type="button" aria-pressed={!modeled || isSleeve(view)} onClick={() => setModeled(false)}><Shirt size={15} /> Estúdio</button>
-              <button type="button" aria-pressed={modeled && !isSleeve(view)} disabled={isSleeve(view)} onClick={() => setModeled(true)}><UserRound size={15} /> Com modelo</button>
+              <button type="button" aria-pressed={!modeled} onClick={() => commit({ ...draft, modeled: false })}><Shirt size={15} /> Estúdio</button>
+              <button type="button" aria-pressed={modeled} onClick={() => commit({ ...draft, modeled: true })}><UserRound size={15} /> Com modelo</button>
             </div>
             <div className="mockup-inline">
               <button type="button" className="mockup-icon" title="Desfazer" aria-label="Desfazer" disabled={!history.current.length} onClick={() => undo()}><Undo2 size={17} /></button>
@@ -535,6 +590,7 @@ export default function MockupWorkspace() {
 
         <aside className="mockup-controls">
           <Card title="Camadas da vista">
+            {isSleeve(view) && <p>O lado é o de quem veste a peça.</p>}
             {!currentLayers.length && <p>Insira uma imagem ou um texto em {VIEWS[view].toLowerCase()}.</p>}
             {currentLayers.map(layer => <button type="button" className="mockup-layer" key={layer.id} aria-pressed={layer.id === activeId} onClick={() => selectLayer(layer)}>
               {layer.text ? <Type size={14} /> : <ImagePlus size={14} />}<span>{layer.name}</span>
@@ -580,7 +636,18 @@ export default function MockupWorkspace() {
           </Card>}
 
           <Card title="Exportar">
-            <label className="mockup-field"><span>Arquivo</span><select aria-label="Arquivo" value={format} onChange={event => setFormat(event.target.value as Format)}>
+            <Button className="w-full gap-2" disabled={pendingText || !!batch.length} onClick={() => void action('Gerando PNG…', async () => {
+              assertValidMeasurements()
+              const { downloadApproval } = await import('./downloads')
+              await downloadApproval(draft, modeled, false)
+            })}><ArrowDownToLine size={16} /> Baixar mockup completo — PNG</Button>
+            <Button variant="outline" className="w-full" disabled={pendingText || !!batch.length} onClick={() => void action('Preparando prévia…', async () => {
+              assertValidMeasurements()
+              const { renderApproval } = await import('./downloads')
+              const proof = await renderApproval(draft, modeled)
+              setApproval({ proof, url: URL.createObjectURL(proof.png) })
+            })}>Prévia da prancha completa</Button>
+            <label className="mockup-field"><span>Outros formatos</span><select aria-label="Outros formatos" value={format} onChange={event => setFormat(event.target.value as Format)}>
               {ART_FORMATS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select></label>
             {format.startsWith('print') && <label className="mockup-field"><span>Resolução de produção</span><select aria-label="Resolução de produção" value={ppi} onChange={event => setPpi(Number(event.target.value))}>
@@ -595,6 +662,22 @@ export default function MockupWorkspace() {
           </Card>
         </aside>
       </fieldset>
+      <dialog ref={approvalDialog} className="mockup-proof-dialog" aria-label="Prévia da prancha completa" onClose={() => setApproval(undefined)}>
+        {approval && <>
+          <div className="mockup-proof-actions">
+            <Button type="button" onClick={() => void action('Baixando PNG…', async () => {
+              const { downloadApproval } = await import('./downloads')
+              await downloadApproval(draft, modeled, false, approval.proof)
+            })}>Baixar PNG</Button>
+            <Button type="button" variant="outline" onClick={() => void action('Gerando PDF…', async () => {
+              const { downloadApproval } = await import('./downloads')
+              await downloadApproval(draft, modeled, true, approval.proof)
+            })}>Baixar PDF</Button>
+            <Button type="button" variant="ghost" onClick={() => approvalDialog.current?.close()}>Fechar</Button>
+          </div>
+          <img src={approval.url} alt="Prancha de aprovação com todas as vistas e medidas" />
+        </>}
+      </dialog>
     </main>
   )
 }

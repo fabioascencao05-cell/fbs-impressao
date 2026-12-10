@@ -31,12 +31,25 @@ import { createHalftone, type HalftoneMode } from '@/lib/imageTools/halftone'
 import { downloadBlob, downloadText, loadImageFromBlob, canvasToBlob, withExtension } from '@/lib/imageTools/imageUtils'
 import { EXPORT_PX_PER_CM } from '@/lib/constants'
 import { computeContentBox } from '@/lib/trimImage'
-import { passArtToMockup } from '@/components/mockup/draft'
+import { passArtToMockup, readLocalProject, saveLocalProject } from '@/components/mockup/draft'
 import StudioRetouch from './StudioRetouch'
 import type { StudioAsset } from './studioTypes'
 
 let sessionAssets: StudioAsset[] = []
 let sessionSelection: string | null = null
+type SavedAsset = Omit<StudioAsset, 'originalUrl' | 'resultUrl' | 'busy' | 'progress'>
+
+function widthFor(asset: StudioAsset) {
+  if (!asset.printWidth?.trim()) return undefined
+  const width = Number(asset.printWidth.trim().replace(',', '.'))
+  if (!Number.isFinite(width) || width <= 0) throw new Error(`Confira a largura em centímetros de ${asset.name}.`)
+  return width
+}
+
+function releaseAsset(asset: StudioAsset) {
+  URL.revokeObjectURL(asset.originalUrl)
+  if (asset.resultUrl !== asset.originalUrl) URL.revokeObjectURL(asset.resultUrl)
+}
 
 const ACCEPTED = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])
 
@@ -143,7 +156,9 @@ export default function StudioWorkspace() {
   const [compare, setCompare] = useState(false)
   const [previewBackground, setPreviewBackground] = useState('checker')
   const [zoom, setZoom] = useState(100)
-  const [printWidth, setPrintWidth] = useState('')
+  const [restored, setRestored] = useState(false)
+  const [storageError, setStorageError] = useState(false)
+  const [removed, setRemoved] = useState<{ asset: StudioAsset; index: number }>()
   const [printPpi, setPrintPpi] = useState(300)
   const [retouch, setRetouch] = useState(false)
   const [dragOver, setDragOver] = useState(false)
@@ -151,8 +166,9 @@ export default function StudioWorkspace() {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const selected = assets.find((a) => a.id === selectedId) ?? null
+  const printWidth = selected?.printWidth ?? ''
   const busy = selected?.busy ?? null
-  const anyBusy = Boolean(batchBusy) || assets.some((asset) => asset.busy)
+  const anyBusy = !restored || Boolean(batchBusy) || assets.some((asset) => asset.busy)
 
   // Studio and Mockup share one in-browser session. Keep URLs alive while
   // switching routes, and revoke them when a file is removed or replaced.
@@ -165,6 +181,30 @@ export default function StudioWorkspace() {
     sessionAssets = assets.map(asset => asset.busy ? { ...asset, busy: null, progress: null } : asset)
     sessionSelection = selectedId
   }, [assets, selectedId])
+
+  useEffect(() => {
+    let alive = true
+    void readLocalProject<{ assets: SavedAsset[]; selection: string | null }>('studio').then(saved => {
+      if (!alive || !saved || sessionAssets.length) return
+      setAssets(saved.assets.map(asset => {
+        const originalUrl = URL.createObjectURL(asset.originalFile)
+        return { ...asset, originalUrl, resultUrl: asset.resultBlob === asset.originalFile ? originalUrl : URL.createObjectURL(asset.resultBlob), busy: null, progress: null }
+      }))
+      setSelectedId(saved.selection)
+    }, () => { if (alive) setStorageError(true) }).finally(() => { if (alive) setRestored(true) })
+    return () => { alive = false }
+  }, [])
+
+  useEffect(() => {
+    if (!restored || anyBusy) return
+    const snapshot = assets.map(({ originalUrl, resultUrl, busy, progress, ...asset }) => {
+      void originalUrl; void resultUrl; void busy; void progress
+      return asset
+    })
+    void saveLocalProject('studio', { assets: snapshot, selection: selectedId }).then(() => setStorageError(false), () => setStorageError(true))
+  }, [assets, selectedId, restored, anyBusy])
+
+  useEffect(() => () => { if (removed) releaseAsset(removed.asset) }, [removed])
 
   const addFiles = useCallback(async (files: File[]) => {
     const accepted = files.filter((f) => ACCEPTED.has(f.type) && f.size <= 20_000_000)
@@ -372,8 +412,7 @@ export default function StudioWorkspace() {
       const vector = asset.svg ?? asset.halftoneSvg
       const file = fileFromAsset(asset)
       const box = await computeContentBox(file)
-      const requested = Number(printWidth.replace(',', '.'))
-      if (printWidth && (!Number.isFinite(requested) || requested <= 0)) throw new Error('Informe uma largura em centímetros maior que zero.')
+      const requested = widthFor(asset) ?? 0
       const width = requested > 0 ? Math.ceil(requested / 2.54 * printPpi) : vector ? printablePreviewWidth(box.widthPx) : box.widthPx
       const height = Math.max(1, Math.round(width * box.heightPx / box.widthPx))
       if (width * height > 48_000_000 || Math.max(width, height) > 12000) throw new Error('Reduza a medida ou escolha 300 PPI para exportar.')
@@ -433,39 +472,62 @@ export default function StudioWorkspace() {
   }
 
   const removeAsset = useCallback((id: string) => {
-    setAssets((prev) => {
-      const target = prev.find((a) => a.id === id)
-      if (target) {
-        URL.revokeObjectURL(target.originalUrl)
-        if (target.resultUrl !== target.originalUrl) URL.revokeObjectURL(target.resultUrl)
-      }
-      const next = prev.filter((a) => a.id !== id)
-      setSelectedId((cur) => (cur === id ? next[0]?.id ?? null : cur))
-      return next
-    })
-  }, [])
+    const index = assets.findIndex(asset => asset.id === id)
+    if (index < 0) return
+    const next = assets.filter(asset => asset.id !== id)
+    setRemoved({ asset: assets[index], index })
+    setAssets(next)
+    if (selectedId === id) setSelectedId(next[0]?.id ?? null)
+  }, [assets, selectedId])
+
+  const undoRemoval = useCallback(() => {
+    if (!removed) return
+    const { asset, index } = removed
+    const originalUrl = URL.createObjectURL(asset.originalFile)
+    const resultUrl = asset.resultBlob === asset.originalFile ? originalUrl : URL.createObjectURL(asset.resultBlob)
+    setAssets(list => [...list.slice(0, index), { ...asset, originalUrl, resultUrl }, ...list.slice(index)])
+    setSelectedId(asset.id)
+    setRemoved(undefined)
+  }, [removed])
 
   useEffect(() => {
     function onDelete(event: KeyboardEvent) {
-      if (event.key !== 'Delete' || event.repeat || event.defaultPrevented || event.isComposing || !selectedId || anyBusy || retouch) return
+      if (event.repeat || event.defaultPrevented || event.isComposing || anyBusy || retouch) return
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select'))) return
-      event.preventDefault()
-      removeAsset(selectedId)
+      if (event.key === 'Delete' && selectedId) {
+        event.preventDefault()
+        removeAsset(selectedId)
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && removed) {
+        event.preventDefault()
+        undoRemoval()
+      }
     }
     window.addEventListener('keydown', onDelete)
     return () => window.removeEventListener('keydown', onDelete)
-  }, [selectedId, anyBusy, retouch, removeAsset])
+  }, [selectedId, anyBusy, retouch, removeAsset, removed, undoRemoval])
 
   const sendToSheet = useCallback(
     async (list: StudioAsset[]) => {
-      const files = list.map(fileFromAsset)
-      const { added, skipped } = await addImages(files)
-      if (!added) {
-        toast({ title: 'Nenhuma arte pôde ser enviada', description: 'Confira a imagem e a transparência antes de enviar para a folha.', variant: 'destructive' })
-        return
+      try {
+        const imports = await Promise.all(list.map(async asset => {
+          const file = fileFromAsset(asset)
+          const widthCm = widthFor(asset)
+          const box = widthCm && !asset.svg && !asset.halftoneSvg ? await computeContentBox(file) : undefined
+          const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+          return {
+            file, widthCm, quantity: 1, trimToContent: true,
+            transferKey: `studio:${asset.id}`,
+            transferFingerprint: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join(''),
+            effectivePpi: box && widthCm ? asset.sourceWidth * box.widthPx / asset.width * 2.54 / widthCm : undefined,
+          }
+        }))
+        const { added } = await addImages([], imports)
+        if (!added) throw new Error('Confira se as artes têm conteúdo visível.')
+        toast({ title: 'Enviado para a folha', description: `${added} arte(s) na fila do montador.` })
+        navigate('/montar')
+      } catch (error) {
+        toast({ title: 'Não foi possível enviar as artes', description: String(error), variant: 'destructive' })
       }
-      toast({ title: 'Enviado para a folha', description: `${added} arte(s) na fila do montador.${skipped ? ` ${skipped} arquivo(s) com falha.` : ''}` })
-      navigate('/montar')
     },
     [addImages, navigate]
   )
@@ -488,6 +550,9 @@ export default function StudioWorkspace() {
       {/* ── Left: upload + queue ─────────────────────────────────────── */}
       <aside className="glass-panel fbs-side-panel flex w-full shrink-0 flex-col border-b md:h-full md:w-80 md:border-b-0 md:border-r">
         <div className="border-b px-4 py-4">
+          {storageError && <p role="alert" className="text-sm text-destructive">O Studio não conseguiu salvar ou recuperar as artes neste navegador.</p>}
+          {removed && <Button size="sm" variant="outline" onClick={undoRemoval}>Desfazer exclusão</Button>}
+
           <p className="fbs-kicker mb-1">FBS DTF LAB</p>
           <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
             <Sparkles className="h-4 w-4 text-primary" />
@@ -698,7 +763,7 @@ export default function StudioWorkspace() {
                 <div className="text-sm font-semibold">DTF Premium FBS</div>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="flex flex-col gap-1 text-xs">Largura final (cm)
-                    <input className="rounded border bg-background p-1.5" inputMode="decimal" value={printWidth} onChange={event => setPrintWidth(event.target.value)} placeholder="Automática" />
+                    <input className="rounded border bg-background p-1.5" inputMode="decimal" value={printWidth} onChange={event => patchAsset(selected.id, { printWidth: event.target.value })} placeholder="Automática" />
                   </label>
                   <label className="flex flex-col gap-1 text-xs">Saída PNG
                     <select className="rounded border bg-background p-1.5" value={printPpi} onChange={event => setPrintPpi(Number(event.target.value))}>
@@ -915,8 +980,12 @@ export default function StudioWorkspace() {
                   </Button>
                 )}
                 <Button className="w-full" variant="outline" disabled={adjustmentDisabled} onClick={() => {
-                  passArtToMockup(fileFromAsset(selected), selected.svg || selected.halftoneSvg ? undefined : selected.sourceWidth / selected.width)
-                  navigate('/mockup')
+                  try {
+                    passArtToMockup(fileFromAsset(selected), selected.svg || selected.halftoneSvg ? undefined : selected.sourceWidth / selected.width, widthFor(selected))
+                    navigate('/mockup')
+                  } catch (error) {
+                    toast({ title: 'Confira a largura da arte', description: String(error), variant: 'destructive' })
+                  }
                 }}><Shirt className="h-4 w-4" /> Usar no mockup</Button>
                 <Button className="glow-primary w-full" disabled={adjustmentDisabled} onClick={() => sendToSheet([selected])}>
                   <SendHorizonal className="h-4 w-4" /> Usar na folha

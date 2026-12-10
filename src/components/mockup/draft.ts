@@ -3,6 +3,8 @@ import { DEFAULT_COLORS, GARMENTS, type Colors, type Garment, type Measurements,
 export const FONT_LABELS = { inter: 'Inter', archivo: 'Archivo Black', playfair: 'Playfair Display' } as const
 export type Font = keyof typeof FONT_LABELS
 
+export type TextAlignment = 'left' | 'center' | 'right'
+
 export interface Layer {
   id: string
   view: View
@@ -15,13 +17,16 @@ export interface Layer {
   artwork: string
   pixels?: number
   rasterInSvg?: boolean
-  text?: { value: string; font: Font; color: string }
+  text?: { value: string; font: Font; color: string; alignment?: TextAlignment; lineSpacing?: number }
 }
 
 export interface Draft {
   id: string
   title: string
+  revision?: number
+  updatedAt?: number
   garment: Garment
+  modeled?: boolean
   poloFit?: 'regular' | 'fitted'
   sizes: Record<Garment, Measurements>
   colors: Record<Garment, Colors> & { polo: PoloColors }
@@ -31,7 +36,7 @@ export interface Draft {
 
 export function newDraft(): Draft {
   return {
-    id: crypto.randomUUID(), title: '', garment: 'basic', quantity: 1, layers: [],
+    id: crypto.randomUUID(), title: '', revision: 1, updatedAt: Date.now(), garment: 'basic', quantity: 1, layers: [],
     sizes: {
       basic: { ...GARMENTS.basic }, polo: { ...GARMENTS.polo }, baby: { ...GARMENTS.baby },
     },
@@ -48,12 +53,14 @@ function openDrafts() {
   })
 }
 
-export async function readDraft() {
+export async function readDraft() { return readLocalProject<Draft>('active') }
+
+export async function readLocalProject<T>(key: string) {
   const db = await openDrafts()
   try {
-    return await new Promise<Draft | undefined>((resolve, reject) => {
-      const request = db.transaction('drafts').objectStore('drafts').get('active')
-      request.onsuccess = () => resolve(request.result as Draft | undefined)
+    return await new Promise<T | undefined>((resolve, reject) => {
+      const request = db.transaction('drafts').objectStore('drafts').get(key)
+      request.onsuccess = () => resolve(request.result as T | undefined)
       request.onerror = () => reject(request.error)
     })
   } finally {
@@ -61,12 +68,14 @@ export async function readDraft() {
   }
 }
 
-export async function saveDraft(draft: Draft) {
+export async function saveDraft(draft: Draft) { return saveLocalProject('active', draft) }
+
+export async function saveLocalProject<T>(key: string, draft: T) {
   const db = await openDrafts()
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction('drafts', 'readwrite')
-      tx.objectStore('drafts').put(draft, 'active')
+      tx.objectStore('drafts').put(draft, key)
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error)
       tx.onerror = () => reject(tx.error)
@@ -78,8 +87,8 @@ export async function saveDraft(draft: Draft) {
 
 // Studio and Mockup are lazy routes. A one-shot browser-local transfer avoids
 // uploading customer art or serializing it into the router history.
-let incoming: { file: File; sourceRatio?: number } | undefined
-export function passArtToMockup(file: File, sourceRatio?: number) { incoming = { file, sourceRatio } }
+let incoming: { file: File; sourceRatio?: number; widthCm?: number } | undefined
+export function passArtToMockup(file: File, sourceRatio?: number, widthCm?: number) { incoming = { file, sourceRatio, widthCm } }
 export function takeStudioArt() {
   const file = incoming
   incoming = undefined

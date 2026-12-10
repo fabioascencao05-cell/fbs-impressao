@@ -10,7 +10,7 @@ export type View = keyof typeof VIEWS
 export const VIEW_KEYS = Object.keys(VIEWS) as View[]
 
 export type Colors = Record<'body' | 'collar' | 'left' | 'right', string>
-export type PoloColors = Colors & { trim?: string }
+export type PoloColors = Colors & { trim?: string; cuffs?: string; buttons?: string }
 export const DEFAULT_COLORS: Colors = { body: '#f7f7f7', collar: '#f7f7f7', left: '#f7f7f7', right: '#f7f7f7' }
 
 export const POLO_PLACKET = { left: .44, right: .57, depth: .29 }
@@ -104,9 +104,9 @@ export function isSleeve(view: View): view is 'left' | 'right' {
   return view === 'left' || view === 'right'
 }
 
-export interface Measurements { width: number; height: number; sleeve: number }
+export interface Measurements { width: number; height: number; sleeve: number; sleeveWidth?: number; sleeveHeight?: number; sleeveHemGap?: number }
 export function sizeFor(measurements: Measurements, view: View) {
-  if (isSleeve(view)) return { w: measurements.sleeve * 0.76, h: measurements.sleeve * 0.62 }
+  if (isSleeve(view)) return { w: measurements.sleeveWidth ?? measurements.sleeve * 0.76, h: measurements.sleeveHeight ?? measurements.sleeve * 0.62 }
   return { w: measurements.width * 0.84, h: measurements.height * 0.83 }
 }
 

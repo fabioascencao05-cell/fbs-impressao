@@ -6,6 +6,7 @@ export interface StudioAsset {
   originalFile: File
   originalWidth: number
   sourceWidth: number
+  printWidth?: string
   cropped: boolean
   /** Current processed result (starts equal to the upload). */
   resultBlob: Blob
