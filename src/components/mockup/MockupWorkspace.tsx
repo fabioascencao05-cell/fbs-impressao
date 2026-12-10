@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowDownToLine, ArrowRight, Copy, ImagePlus, Redo2, Shirt, Trash2, Type, Undo2, UserRound } from 'lucide-react'
@@ -6,47 +6,53 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
-import { ACCEPT_ART, composeTransfer, importArtwork, layerPpi, outsidePrintArea, vectorText } from './artwork'
+import { ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, vectorText } from './artwork'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer } from './draft'
-import { chartSize, DEFAULT_COLORS, GARMENTS, SIZE_CHART, isSleeve, sizeFor, VIEW_KEYS, VIEWS, type Colors, type Garment, type View } from './garments'
+import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, VIEW_KEYS, VIEWS, type Garment, type View } from './garments'
 import { GarmentPreview } from './GarmentPreview'
 import './mockup.css'
 
-const COLOR_LABELS = { all: 'Peça inteira', body: 'Corpo', collar: 'Gola', left: 'Manga esquerda', right: 'Manga direita' } as const
+const COLOR_LABELS = { all: 'Peça inteira', body: 'Corpo', collar: 'Gola', left: 'Manga esquerda', right: 'Manga direita', trim: 'Frisos e botões' } as const
 const SWATCHES = [
   ['Branco', '#f7f7f7'], ['Preto', '#19191a'], ['Off-white', '#eee4ce'], ['Marrom', '#573727'],
-  ['Marinho', '#1a2b4a'], ['Verde', '#214535'], ['Amarelo', '#e7b82a'], ['Vermelho', '#ad263c'],
+  ['Marinho', '#1a2b4a'], ['Turquesa', '#10d4d5'], ['Verde', '#214535'], ['Amarelo', '#e7b82a'], ['Vermelho', '#ad263c'],
 ]
 const ART_FORMATS = [
+  ['approval-zip', 'ZIP · vistas com medidas'],
+  ['approval-view-png', 'PNG com medidas · vista atual'], ['approval-view-pdf', 'PDF com medidas · vista atual'],
   ['approval-png', 'Mockup completo PNG'], ['approval-pdf', 'Mockup completo PDF'],
+  ['print-zip', 'ZIP · artes DTF separadas'],
   ['print-png', 'Arte DTF PNG · vista atual'], ['print-pdf', 'Arte PDF 1:1 · vista atual'],
 ] as const
 type Format = typeof ART_FORMATS[number][0]
 const DEFAULT_INK = '#202025'
 const fmt = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
 
-function NumberField({ title, value, onChange, min = 0.1, max = 150 }: {
-  title: string; value: number; onChange: (value: number) => void; min?: number; max?: number
+function NumberField({ title, value, onChange, min = 0.1, max = 150, integer = false }: {
+  title: string; value: number; onChange: (value: number) => void; min?: number; max?: number; integer?: boolean
 }) {
   const [entry, setEntry] = useState<string | null>(null)
   const [invalid, setInvalid] = useState(false)
+  const detailId = useId()
   const formatted = String(Math.round(value * 100) / 100)
   return <label className="mockup-field">
     <span>{title}</span>
-    <Input type="text" inputMode="decimal" aria-invalid={invalid} value={entry ?? formatted}
+    <Input type="text" inputMode={integer ? 'numeric' : 'decimal'} aria-label={title} aria-invalid={invalid} aria-describedby={invalid ? detailId : undefined} value={entry ?? formatted}
       onChange={event => { setInvalid(false); setEntry(event.target.value) }}
       onBlur={() => {
         if (entry === null) return
-        const parsed = Number(entry.trim().replace(',', '.'))
-        if (!entry.trim() || !Number.isFinite(parsed) || parsed < min || parsed > max) {
+        const normalized = entry.trim().replace(',', '.')
+        const parsed = Number(normalized)
+        if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)
+          || parsed < min || parsed > max || (integer && !Number.isInteger(parsed))) {
           setInvalid(true)
           return
         }
-        if (entry && Number.isFinite(parsed) && parsed >= min && parsed <= max && parsed !== Number(formatted)) onChange(parsed)
+        if (parsed !== Number(formatted)) onChange(parsed)
         setEntry(null)
       }}
       onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
-    {invalid && <small role="alert">Valor inválido. Use de {min} a {max}.</small>}
+    {invalid && <small id={detailId} role="alert">{integer ? 'Informe um número inteiro' : 'Informe uma medida'} entre {min} e {max}.</small>}
   </label>
 }
 
@@ -71,14 +77,14 @@ export default function MockupWorkspace() {
   const [storageFailed, setStorageFailed] = useState(false)
   const [view, setView] = useState<View>('front')
   const [modeled, setModeled] = useState(false)
-  const [guides, setGuides] = useState(true)
+  const [guides, setGuides] = useState(false)
   const [activeId, setActiveId] = useState<string>()
-  const [colorPart, setColorPart] = useState<keyof Colors | 'all'>('all')
+  const [colorPart, setColorPart] = useState<keyof typeof COLOR_LABELS>('all')
   const [textValue, setTextValue] = useState('')
   const [font, setFont] = useState<Font>('archivo')
   const [ink, setInk] = useState(DEFAULT_INK)
   const [ppi, setPpi] = useState(300)
-  const [format, setFormat] = useState<Format>('approval-png')
+  const [format, setFormat] = useState<Format>('approval-zip')
   const [batch, setBatch] = useState<{ art: Awaited<ReturnType<typeof importArtwork>>; face: View | '' }[]>([])
   const [importErrors, setImportErrors] = useState<string[]>([])
   const [textError, setTextError] = useState('')
@@ -89,12 +95,14 @@ export default function MockupWorkspace() {
   const drag = useRef<Drag>()
   const fileRef = useRef<HTMLInputElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
+  const workspaceRef = useRef<HTMLElement>(null)
   const latestDraft = useRef<Draft>()
 
   const measurements = draft.sizes[draft.garment]
   const colors = draft.colors[draft.garment]
   const dimensions = sizeFor(measurements, view)
-  const currentColor = colors[colorPart === 'all' ? 'body' : colorPart]
+  const selectedPart = colorPart === 'trim' && draft.garment !== 'polo' ? 'all' : colorPart
+  const currentColor = selectedPart === 'trim' ? draft.colors.polo.trim ?? colors.collar : colors[selectedPart === 'all' ? 'body' : selectedPart]
   const currentLayers = draft.layers.filter(layer => layer.view === view)
   const selected = currentLayers.find(layer => layer.id === activeId)
   const editText = selected?.text
@@ -115,6 +123,9 @@ export default function MockupWorkspace() {
   const relevantPpi = selected ? layerPpi(selected) : undefined
   const warnings = draft.layers.filter(layer => outsidePrintArea(layer, sizeFor(measurements, layer.view), draft.garment))
   const warnHere = warnings.some(layer => layer.view === view)
+  const exportBlocked = format === 'print-zip'
+    ? !draft.layers.length || !!warnings.length
+    : format.startsWith('print') && (!currentLayers.length || warnHere)
 
   const remember = (previous: Draft) => {
     history.current = [...history.current.slice(-23), previous]
@@ -169,11 +180,18 @@ export default function MockupWorkspace() {
     if (latestDraft.current) void saveDraft(latestDraft.current).catch(() => undefined)
   }, [])
 
-  function clearTextSelection() {
+  const clearTextSelection = useCallback(() => {
     setActiveId(undefined)
     setTextValue('')
     setTextError('')
-  }
+  }, [])
+
+  const removeLayer = useCallback((id: string) => {
+    history.current = [...history.current.slice(-23), draft]
+    future.current = []
+    setDraft({ ...draft, layers: draft.layers.filter(layer => layer.id !== id) })
+    clearTextSelection()
+  }, [draft, clearTextSelection])
 
   function changeView(next: View) {
     if (pendingText) {
@@ -198,8 +216,9 @@ export default function MockupWorkspace() {
       ...art, id: crypto.randomUUID(), view, x: dimensions.w / 2, y: dimensions.h / 3, angle: 0,
       width: Math.min(width, dimensions.w * .85, dimensions.h * .52 / art.ratio),
     }
-    commit({ ...draft, layers: [...draft.layers, layer] })
-    selectLayer(layer)
+    const placed = { ...layer, ...guidedPosition(layer, dimensions, draft.garment, layer.x, layer.y) }
+    commit({ ...draft, layers: [...draft.layers, placed] })
+    selectLayer(placed)
   }
 
   function patchLayer(patch: Partial<Layer>) {
@@ -236,8 +255,9 @@ export default function MockupWorkspace() {
       if (!face) return []
       const size = sizeFor(measurements, face)
       const x = draft.garment === 'polo' && face === 'front' ? size.w * .74 : size.w / 2
-      return [{ ...art, id: crypto.randomUUID(), view: face, x, y: size.h / 3, angle: 0,
-        width: Math.min(isSleeve(face) ? 8 : face === 'front' ? 9 : 18, size.w * .8, size.h * .52 / art.ratio) }]
+      const layer = { ...art, id: crypto.randomUUID(), view: face, x, y: size.h / 3, angle: 0,
+        width: Math.min(isSleeve(face) ? 8 : face === 'front' ? 9 : 18, size.w * .8, size.h * .52 / art.ratio) }
+      return [{ ...layer, ...guidedPosition(layer, size, draft.garment, layer.x, layer.y) }]
     })
     commit({ ...draft, layers: [...draft.layers, ...layers] })
     setBatch([])
@@ -260,7 +280,9 @@ export default function MockupWorkspace() {
   }
 
   function setPieceColor(hex: string) {
-    const next = colorPart === 'all' ? { body: hex, collar: hex, left: hex, right: hex } : { ...colors, [colorPart]: hex }
+    const next = selectedPart === 'all'
+      ? { body: hex, collar: hex, left: hex, right: hex, ...(draft.garment === 'polo' ? { trim: hex } : {}) }
+      : { ...colors, [selectedPart]: hex }
     commit({ ...draft, colors: { ...draft.colors, [draft.garment]: next } })
   }
 
@@ -268,7 +290,7 @@ export default function MockupWorkspace() {
     if (!selected) return
     const x = place === 'left' ? dimensions.w * .76 : place === 'right' ? dimensions.w * .24 : dimensions.w / 2
     const y = place === 'top' ? dimensions.h * .17 : place === 'bottom' ? dimensions.h * .83 : dimensions.h * .35
-    patchLayer({ x, y })
+    patchLayer(guidedPosition(selected, dimensions, draft.garment, x, y))
   }
 
   const undo = useCallback((redo = false) => {
@@ -278,13 +300,18 @@ export default function MockupWorkspace() {
     if (!item) return
     to.push(draft)
     setDraft(item)
-    setActiveId(undefined)
-  }, [draft])
+    clearTextSelection()
+  }, [draft, clearTextSelection])
 
   useEffect(() => {
     function key(event: KeyboardEvent) {
-      if (event.target instanceof HTMLElement && (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName) || event.target.isContentEditable)) return
-      if (busy) return
+      if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select'))) return
+      if (busy || event.defaultPrevented || event.isComposing) return
+      if (event.key === 'Delete' && !event.repeat && selected) {
+        event.preventDefault()
+        removeLayer(selected.id)
+        return
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault()
         undo(event.shiftKey)
@@ -292,7 +319,7 @@ export default function MockupWorkspace() {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [busy, undo])
+  }, [busy, undo, selected, removeLayer])
 
   function pointerPosition(event: PointerEvent) {
     const transform = canvasRef.current?.querySelector<SVGGElement>('[data-print-area]')?.getScreenCTM()
@@ -303,6 +330,7 @@ export default function MockupWorkspace() {
     const start = pointerPosition(event)
     if (!start || busy || (pendingText && layer.id !== activeId)) return
     event.preventDefault()
+    canvasRef.current?.focus({ preventScroll: true })
     event.currentTarget.setPointerCapture(event.pointerId)
     selectLayer(layer)
     drag.current = { id: layer.id, start, layer, scale, original: draft, moved: false }
@@ -327,24 +355,38 @@ export default function MockupWorkspace() {
     drag.current = undefined
   }
 
+  function assertValidMeasurements() {
+    const field = workspaceRef.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')
+    if (field) {
+      const details = field.closest('details')
+      if (details) details.open = true
+      field.focus()
+      throw new Error('Corrija o valor marcado antes de gerar o arquivo.')
+    }
+  }
+
   function transferFor(face: View) {
     return composeTransfer(draft.layers.filter(layer => layer.view === face), face, draft.garment, ppi)
   }
 
   function exportFile() {
     void action('Gerando arquivo…', async () => {
-      const { downloadApproval, downloadPrint } = await import('./downloads')
+      assertValidMeasurements()
+      const { downloadApproval, downloadApprovalView, downloadApprovalZip, downloadPrint, downloadPrintZip } = await import('./downloads')
       const pdf = format.endsWith('pdf')
-      if (format.startsWith('approval')) await downloadApproval(draft, modeled, pdf)
-      else {
-        const transfer = transferFor(view)
-        await downloadPrint(transfer, ppi, pdf)
-      }
+      if (format === 'approval-zip') await downloadApprovalZip(draft, modeled)
+      else if (format.startsWith('approval-view')) await downloadApprovalView(draft, view, modeled, pdf)
+      else if (format.startsWith('approval')) await downloadApproval(draft, modeled, pdf)
+      else if (format === 'print-zip') {
+        const transfers = VIEW_KEYS.filter(face => draft.layers.some(layer => layer.view === face)).map(transferFor)
+        await downloadPrintZip(transfers, ppi, draft.title || GARMENTS[draft.garment].label)
+      } else await downloadPrint(transferFor(view), ppi, pdf)
     })
   }
 
   function sendToSheet() {
     void action('Preparando a fila…', async () => {
+      assertValidMeasurements()
       const parts = VIEW_KEYS.filter(face => draft.layers.some(layer => layer.view === face)).map(transferFor)
       const transferGroup = `${draft.id}:${draft.garment}`
       const prepared = await Promise.all(parts.map(async part => {
@@ -364,7 +406,7 @@ export default function MockupWorkspace() {
 
   const disabled = !!busy || !loaded
   return (
-    <main className="mockup-workspace">
+    <main ref={workspaceRef} className="mockup-workspace">
       <div className="mockup-heading">
         <div><h1>Mockup de Camiseta</h1><p>{!loaded ? 'Carregando rascunho…' : storageFailed ? 'Rascunho indisponível neste navegador' : 'Rascunho neste navegador'}</p></div>
         <div className="mockup-heading-actions">
@@ -388,13 +430,17 @@ export default function MockupWorkspace() {
               <select value={chartSize(draft.garment, measurements) ?? ''} onChange={event => {
                 const grade: Record<string, readonly [number, number]> = SIZE_CHART[draft.garment]
                 const size = grade[event.target.value]
-                if (size) commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, width: size[0], height: size[1] } } })
+                if (size) commit({
+                  ...draft,
+                  ...(draft.garment === 'polo' ? { poloFit: event.target.value.startsWith('Feminina') ? 'fitted' : 'regular' } as const : {}),
+                  sizes: { ...draft.sizes, [draft.garment]: { ...measurements, width: size[0], height: size[1] } },
+                })
               }}>
                 <option value="" disabled>Personalizado</option>
                 {Object.entries(SIZE_CHART[draft.garment]).map(([name,[w,h]]) => <option value={name} key={name}>{name} · {w} × {h} cm</option>)}
               </select>
             </label>
-            <NumberField title="Quantidade de camisetas" min={1} max={10000} value={draft.quantity} onChange={quantity => commit({ ...draft, quantity: Math.floor(quantity) })} />
+            <NumberField title="Quantidade de camisetas" integer min={1} max={10000} value={draft.quantity} onChange={quantity => commit({ ...draft, quantity })} />
             <details className="mockup-details">
               <summary>Medidas de referência</summary>
               <div className="mockup-pair">
@@ -408,10 +454,12 @@ export default function MockupWorkspace() {
 
           <Card title="Cores da peça">
             <label className="mockup-field"><span>Área a colorir</span>
-              <select value={colorPart} onChange={event => setColorPart(event.target.value as keyof Colors | 'all')}>
-                {Object.entries(COLOR_LABELS).map(([part, label]) => <option key={part} value={part}>{label}</option>)}
+              <select value={selectedPart} onChange={event => setColorPart(event.target.value as keyof typeof COLOR_LABELS)}>
+                {Object.entries(COLOR_LABELS).filter(([part]) => part !== 'trim' || draft.garment === 'polo').map(([part, label]) => <option key={part} value={part}>{label}</option>)}
               </select>
             </label>
+            {draft.garment === 'polo' && <Button variant="outline" size="sm" onClick={() =>
+              commit({ ...draft, colors: { ...draft.colors, polo: { ...POLO_NAVY_TURQUOISE } } })}>Marinho e turquesa</Button>}
             <div className="mockup-swatches">
               {SWATCHES.map(([label, hex]) => <button key={hex} type="button" aria-label={label} title={label} aria-pressed={currentColor === hex}
                 style={{ background: hex }} onClick={() => setPieceColor(hex)} />)}
@@ -458,7 +506,7 @@ export default function MockupWorkspace() {
         <section className="mockup-stage">
           <div className="mockup-stage-bar">
             <div className="mockup-mode" aria-label="Tipo de prévia">
-              <button type="button" aria-pressed={!modeled || isSleeve(view)} onClick={() => setModeled(false)}><Shirt size={15} /> Peça plana</button>
+              <button type="button" aria-pressed={!modeled || isSleeve(view)} onClick={() => setModeled(false)}><Shirt size={15} /> Estúdio</button>
               <button type="button" aria-pressed={modeled && !isSleeve(view)} disabled={isSleeve(view)} onClick={() => setModeled(true)}><UserRound size={15} /> Com modelo</button>
             </div>
             <div className="mockup-inline">
@@ -471,7 +519,7 @@ export default function MockupWorkspace() {
               {VIEWS[face]} {draft.layers.some(layer => layer.view === face) && <span aria-label="com arte">•</span>}
             </button>)}
           </div>
-          <div ref={canvasRef} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`}
+          <div ref={canvasRef} tabIndex={-1} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`}
             onPointerMove={moveDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag}
             onDragOver={event => { event.preventDefault(); setDraggingOver(true) }}
             onDragLeave={() => setDraggingOver(false)}
@@ -497,25 +545,23 @@ export default function MockupWorkspace() {
                 commit({ ...draft, layers: [...draft.layers, clone] })
                 selectLayer(clone)
               }}><Copy size={15} /></Button>
-              <Button variant="ghost" size="sm" aria-label="Remover camada" onClick={() => {
-                commit({ ...draft, layers: draft.layers.filter(layer => layer.id !== selected.id) })
-                setActiveId(undefined)
-              }}><Trash2 size={15} /></Button>
+              <Button variant="ghost" size="sm" aria-label="Remover camada" aria-keyshortcuts="Delete" title="Remover camada (Delete)" onClick={() => removeLayer(selected.id)}><Trash2 size={15} /> Delete</Button>
               {editText && <Button variant="ghost" size="sm" onClick={() => pendingText ? addText(true, clearTextSelection) : clearTextSelection()}>Novo texto</Button>}
             </div>}
           </Card>
 
-          {selected && <Card title="Medida e posição">
+          {selected && <Card key={selected.id} title="Medida e posição">
             <label className="mockup-field"><span>Local da arte</span>
               <select value={view} onChange={event => {
                 const face = event.target.value as View
                 const area = sizeFor(measurements, face)
-                patchLayer({ view: face, x: area.w / 2, y: area.h / 3 })
+                const moved = { ...selected, view: face }
+                patchLayer({ view: face, ...guidedPosition(moved, area, draft.garment, area.w / 2, area.h / 3) })
                 setView(face)
               }}>{VIEW_KEYS.map(face => <option key={face} value={face}>{VIEWS[face]}</option>)}</select>
             </label>
             <div className="mockup-pair">
-              <NumberField key={selected.id + '-width'} title="Largura (cm)" value={selected.width} onChange={width => patchLayer({ width })} />
+              <NumberField title="Largura (cm)" value={selected.width} onChange={width => patchLayer({ width })} />
               <NumberField title="Altura (cm)" value={selected.width * selected.ratio} onChange={height => patchLayer({ width: height / selected.ratio })} />
               <NumberField title="Centro X (cm)" min={-150} value={selected.x} onChange={x => patchLayer({ x })} />
               <NumberField title="Centro Y (cm)" min={-150} value={selected.y} onChange={y => patchLayer({ y })} />
@@ -537,11 +583,11 @@ export default function MockupWorkspace() {
             <label className="mockup-field"><span>Arquivo</span><select aria-label="Arquivo" value={format} onChange={event => setFormat(event.target.value as Format)}>
               {ART_FORMATS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select></label>
-            <label className="mockup-field"><span>Resolução de produção</span><select aria-label="Resolução de produção" value={ppi} onChange={event => setPpi(Number(event.target.value))}>
+            {format.startsWith('print') && <label className="mockup-field"><span>Resolução de produção</span><select aria-label="Resolução de produção" value={ppi} onChange={event => setPpi(Number(event.target.value))}>
               <option value={300}>300 PPI</option><option value={600}>600 PPI</option>
-            </select></label>
+            </select></label>}
             {(warnHere || warnings.length > 0) && <p className="mockup-warning" role="status">Ajuste a posição ou a medida em {[...new Set(warnings.map(layer => VIEWS[layer.view]))].join(', ')}. Há artes fora da área ou sobre a abertura da polo.</p>}
-            <Button variant="outline" className="w-full gap-2" disabled={pendingText || !!batch.length || (format.startsWith('print') && (!currentLayers.length || warnHere))} onClick={exportFile}><ArrowDownToLine size={16} /> Baixar arquivo</Button>
+            <Button variant="outline" className="w-full gap-2" disabled={pendingText || !!batch.length || exportBlocked} onClick={exportFile}><ArrowDownToLine size={16} /> Baixar arquivo</Button>
             <Button variant="ghost" size="sm" onClick={() => {
               commit({ ...draft, id: crypto.randomUUID(), title: draft.title ? `${draft.title} (variante)` : '' })
               toast({ title: 'Variante criada', description: 'Ajuste as cores, a arte e a quantidade para o novo envio.' })

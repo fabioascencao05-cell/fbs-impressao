@@ -175,6 +175,7 @@ export const useGangSheetStore = create<GangSheetState>((set, get) => ({
         accepted.slice(start, start + 4).map(async ({ file, art }): Promise<GangImage | null> => {
           try {
             const [content, sourceDpi] = await Promise.all([computeContentBox(file), readImageResolutionDpi(file)])
+            if (content.empty) throw new Error('A arte está inteiramente transparente.')
             // The prepared transfer already has a print-sized viewBox.
             const box = art ? { ...content, xPx: 0, yPx: 0, widthPx: content.naturalWidthPx, heightPx: content.naturalHeightPx } : content
             const occupancyMask = await readOccupancyMask(file, box)

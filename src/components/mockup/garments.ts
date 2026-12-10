@@ -10,7 +10,11 @@ export type View = keyof typeof VIEWS
 export const VIEW_KEYS = Object.keys(VIEWS) as View[]
 
 export type Colors = Record<'body' | 'collar' | 'left' | 'right', string>
+export type PoloColors = Colors & { trim?: string }
 export const DEFAULT_COLORS: Colors = { body: '#f7f7f7', collar: '#f7f7f7', left: '#f7f7f7', right: '#f7f7f7' }
+
+export const POLO_PLACKET = { left: .44, right: .57, depth: .29 }
+export const POLO_NAVY_TURQUOISE: PoloColors = { body: '#102343', collar: '#102343', left: '#102343', right: '#102343', trim: '#10d4d5' }
 
 export const PHOTO_WIDTH = 418
 export const PHOTO_HEIGHT = 627
@@ -22,7 +26,6 @@ interface Panel {
   collar: string
   screenLeft: string
   screenRight: string
-  bodyPixels: { width: number; height: number }
   area: Rect
   leftSleeve: Rect
   rightSleeve: Rect
@@ -37,7 +40,6 @@ const PANELS: Record<Garment, Record<'front' | 'back', Panel>> = {
       collar: 'M163 47 Q210 102 269 46 L280 56 Q224 123 152 56Z',
       screenLeft: 'M66 96 Q46 119 25 234 Q61 248 98 254 Q107 186 66 96Z',
       screenRight: 'M361 96 Q379 117 401 232 Q369 247 328 254 Q321 187 361 96Z',
-      bodyPixels: { width: 229, height: 457 },
       area: { x: 103, y: 107, w: 216, h: 379 },
       leftSleeve: { x: 48, y: 157, w: 40, h: 62 },
       rightSleeve: { x: 347, y: 157, w: 39, h: 62 },
@@ -47,7 +49,6 @@ const PANELS: Record<Garment, Record<'front' | 'back', Panel>> = {
       collar: 'M159 53 L174 43 Q216 48 263 44 L274 53 Q219 65 159 61Z',
       screenLeft: 'M69 98 Q48 121 24 236 Q62 252 102 258 Q111 181 69 98Z',
       screenRight: 'M362 98 Q379 119 408 235 Q368 252 331 258 Q322 177 362 98Z',
-      bodyPixels: { width: 229, height: 468 },
       area: { x: 105, y: 81, w: 223, h: 409 },
       leftSleeve: { x: 49, y: 166, w: 40, h: 60 },
       rightSleeve: { x: 348, y: 166, w: 40, h: 60 },
@@ -59,7 +60,6 @@ const PANELS: Record<Garment, Record<'front' | 'back', Panel>> = {
       collar: 'M149 56 Q158 43 171 33 Q171 66 200 79 L209 88 L222 76 Q249 64 258 33 Q279 44 280 65 L268 98 L227 84 L226 167 L200 166 L198 86 L161 98Z',
       screenLeft: 'M66 96 Q41 111 28 241 Q61 254 95 254 Q109 183 66 96Z',
       screenRight: 'M359 98 Q382 129 393 244 Q365 255 329 255 Q319 177 359 98Z',
-      bodyPixels: { width: 233, height: 472 },
       area: { x: 103, y: 111, w: 218, h: 376 },
       leftSleeve: { x: 47, y: 166, w: 38, h: 58 },
       rightSleeve: { x: 345, y: 166, w: 36, h: 58 },
@@ -69,7 +69,6 @@ const PANELS: Record<Garment, Record<'front' | 'back', Panel>> = {
       collar: 'M146 59 Q163 48 170 34 Q215 27 255 33 Q267 44 278 60 Q215 66 146 59Z',
       screenLeft: 'M62 99 Q43 111 24 247 Q55 263 98 259 Q106 185 62 99Z',
       screenRight: 'M361 100 Q382 128 398 255 Q366 268 326 265 Q315 177 361 100Z',
-      bodyPixels: { width: 228, height: 477 },
       area: { x: 104, y: 84, w: 215, h: 408 },
       leftSleeve: { x: 42, y: 169, w: 40, h: 60 },
       rightSleeve: { x: 346, y: 171, w: 40, h: 60 },
@@ -81,7 +80,6 @@ const PANELS: Record<Garment, Record<'front' | 'back', Panel>> = {
       collar: 'M153 64 Q213 138 269 64 L280 69 Q224 153 144 73Z',
       screenLeft: 'M83 89 Q63 99 48 176 Q70 188 106 200 Q121 136 83 89Z',
       screenRight: 'M348 87 Q361 100 378 174 Q358 186 322 202 Q310 136 348 87Z',
-      bodyPixels: { width: 216, height: 413 },
       area: { x: 119, y: 122, w: 189, h: 321 },
       leftSleeve: { x: 62, y: 122, w: 33, h: 49 },
       rightSleeve: { x: 336, y: 123, w: 31, h: 47 },
@@ -91,7 +89,6 @@ const PANELS: Record<Garment, Record<'front' | 'back', Panel>> = {
       collar: 'M160 61 L169 57 Q212 66 257 59 L268 64 Q220 80 153 67Z',
       screenLeft: 'M88 90 Q64 97 52 177 Q77 193 104 198 Q112 137 88 90Z',
       screenRight: 'M343 89 Q363 102 374 174 Q355 188 320 198 Q308 136 343 89Z',
-      bodyPixels: { width: 216, height: 416 },
       area: { x: 120, y: 91, w: 184, h: 347 },
       leftSleeve: { x: 65, y: 122, w: 29, h: 49 },
       rightSleeve: { x: 331, y: 121, w: 32, h: 48 },
@@ -114,12 +111,6 @@ export function sizeFor(measurements: Measurements, view: View) {
 }
 
 // Largura da peça aberta e altura em centímetros, conforme a tabela FBS.
-export const TEMPLATE_MEASURES: Record<Garment, Measurements> = {
-  basic: { width: 52, height: 70, sleeve: 19 },
-  polo: { width: 53, height: 72, sleeve: 20 },
-  baby: { width: 43, height: 60, sleeve: 16 },
-}
-
 export const SIZE_CHART = {
   basic: { P:[52,72], M:[55,76], G:[57,78], GG:[60,80], EXG:[65,84], EXGG:[76,88] },
   polo: {

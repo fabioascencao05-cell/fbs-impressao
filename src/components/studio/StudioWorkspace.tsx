@@ -445,12 +445,26 @@ export default function StudioWorkspace() {
     })
   }, [])
 
+  useEffect(() => {
+    function onDelete(event: KeyboardEvent) {
+      if (event.key !== 'Delete' || event.repeat || event.defaultPrevented || event.isComposing || !selectedId || anyBusy || retouch) return
+      if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select'))) return
+      event.preventDefault()
+      removeAsset(selectedId)
+    }
+    window.addEventListener('keydown', onDelete)
+    return () => window.removeEventListener('keydown', onDelete)
+  }, [selectedId, anyBusy, retouch, removeAsset])
+
   const sendToSheet = useCallback(
     async (list: StudioAsset[]) => {
       const files = list.map(fileFromAsset)
-      const { added } = await addImages(files)
-      const vectors = list.filter((asset) => asset.svg).length
-      toast({ title: 'Enviado para a folha', description: `${added} arte(s) na fila do montador.${vectors ? ` ${vectors} em vetor, sem perder definição.` : ''}` })
+      const { added, skipped } = await addImages(files)
+      if (!added) {
+        toast({ title: 'Nenhuma arte pôde ser enviada', description: 'Confira a imagem e a transparência antes de enviar para a folha.', variant: 'destructive' })
+        return
+      }
+      toast({ title: 'Enviado para a folha', description: `${added} arte(s) na fila do montador.${skipped ? ` ${skipped} arquivo(s) com falha.` : ''}` })
       navigate('/montar')
     },
     [addImages, navigate]

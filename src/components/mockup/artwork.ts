@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify'
 import { computeContentBox } from '@/lib/trimImage'
 import { rotatedAabbCm } from '@/lib/geometry'
 import type { Layer, Font } from './draft'
-import { GARMENTS, VIEWS, type Garment, type Rect, type View } from './garments'
+import { GARMENTS, POLO_PLACKET, VIEWS, type Garment, type Rect, type View } from './garments'
 import inter from '@fontsource/inter/files/inter-latin-700-normal.woff?url'
 import archivo from '@fontsource/archivo-black/files/archivo-black-latin-400-normal.woff?url'
 import playfair from '@fontsource/playfair-display/files/playfair-display-latin-700-normal.woff?url'
@@ -76,8 +76,12 @@ function svgWithBounds(content: string, box: Rect) {
 
 export async function importArtwork(original: File): Promise<Pick<Layer, 'name' | 'artwork' | 'ratio' | 'pixels' | 'rasterInSvg'>> {
   if (original.size > 20_000_000) throw new Error('Use uma arte de até 20 MB por camada.')
-  const isSvg = original.type === 'image/svg+xml' || /\.svg$/i.test(original.name)
-  if (!isSvg && !/^image\/(png|jpeg|webp)$/.test(original.type)) throw new Error('Use PNG, JPG, WebP ou SVG.')
+  const extension = original.name.split('.').pop()?.toLowerCase()
+  const typeFromName = extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg'
+    : extension === 'png' || extension === 'webp' ? `image/${extension}` : ''
+  const isSvg = original.type === 'image/svg+xml' || extension === 'svg'
+  const rasterType = /^image\/(png|jpeg|webp)$/.test(original.type) ? original.type : typeFromName
+  if (!isSvg && !rasterType) throw new Error('Use PNG, JPG, WebP ou SVG.')
   const vector = isSvg ? cleanSvg(await original.text()) : null
   // SVG files from a drawing editor often have only a viewBox, or a physical
   // width in millimetres. Use a consistent window to locate the visible art.
@@ -91,9 +95,11 @@ export async function importArtwork(original: File): Promise<Pick<Layer, 'name' 
       vector.setAttribute('height', String(Math.max(1, Math.round(dimensions[3] * scale))))
     }
   }
-  const file = vector ? new File([new XMLSerializer().serializeToString(vector)], original.name, { type: 'image/svg+xml' }) : original
+  const file = vector
+    ? new File([new XMLSerializer().serializeToString(vector)], original.name, { type: 'image/svg+xml' })
+    : new File([original], original.name, { type: rasterType })
   const box = await computeContentBox(file)
-  if (box.widthPx <= 0 || box.heightPx <= 0) throw new Error('A imagem está sem área visível.')
+  if (box.empty || box.widthPx <= 0 || box.heightPx <= 0) throw new Error('A imagem está sem área visível.')
   const inner = vector
     ? new XMLSerializer().serializeToString(vector)
     : `<image width="${box.naturalWidthPx}" height="${box.naturalHeightPx}" href="${await dataUrl(file)}"/>`
@@ -149,8 +155,24 @@ export function outsidePrintArea(layer: Layer, size: Pick<Rect, 'w' | 'h'>, garm
   const { x, y, w, h } = layerBounds(layer)
   const outside = x < -0.01 || y < -0.01 || x + w > size.w + 0.01 || y + h > size.h + 0.01
   const poloPlacket = garment === 'polo' && layer.view === 'front'
-    && x < size.w * 0.57 && x + w > size.w * 0.44 && y < size.h * 0.16
+    && x < size.w * POLO_PLACKET.right && x + w > size.w * POLO_PLACKET.left && y < size.h * POLO_PLACKET.depth
   return outside || poloPlacket
+}
+
+export function guidedPosition(layer: Layer, size: Pick<Rect, 'w' | 'h'>, garment: Garment,
+  x: number, y: number): Pick<Layer, 'x' | 'y'> {
+  const bounds = layerBounds(layer)
+  const halfWidth = bounds.w / 2
+  const halfHeight = bounds.h / 2
+  const clamp = (value: number, half: number, extent: number) =>
+    half * 2 <= extent ? Math.min(extent - half, Math.max(half, value)) : extent / 2
+  const next = { x: clamp(x, halfWidth, size.w), y: clamp(y, halfHeight, size.h) }
+  if (garment === 'polo' && layer.view === 'front'
+    && next.x - halfWidth < size.w * POLO_PLACKET.right && next.x + halfWidth > size.w * POLO_PLACKET.left) {
+    const belowPlacket = size.h * POLO_PLACKET.depth + halfHeight + .02
+    if (belowPlacket <= size.h - halfHeight) next.y = Math.max(belowPlacket, next.y)
+  }
+  return next
 }
 
 function namespacedMarkup(layer: Layer) {

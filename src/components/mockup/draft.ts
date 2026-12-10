@@ -1,4 +1,4 @@
-import { DEFAULT_COLORS, GARMENTS, type Colors, type Garment, type Measurements, type View } from './garments'
+import { DEFAULT_COLORS, GARMENTS, type Colors, type Garment, type Measurements, type PoloColors, type View } from './garments'
 
 export const FONT_LABELS = { inter: 'Inter', archivo: 'Archivo Black', playfair: 'Playfair Display' } as const
 export type Font = keyof typeof FONT_LABELS
@@ -22,8 +22,9 @@ export interface Draft {
   id: string
   title: string
   garment: Garment
+  poloFit?: 'regular' | 'fitted'
   sizes: Record<Garment, Measurements>
-  colors: Record<Garment, Colors>
+  colors: Record<Garment, Colors> & { polo: PoloColors }
   quantity: number
   layers: Layer[]
 }
