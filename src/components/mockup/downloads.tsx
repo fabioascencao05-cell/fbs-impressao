@@ -1,3 +1,4 @@
+import { BASIC_PHOTO, basicPhoto } from './basicPhoto'
 import { canvasToBlob, downloadBlob, loadImageFromBlob } from '@/lib/imageTools/imageUtils'
 import { changeDpiBlob } from 'changedpi'
 import { dataUrl, layerBounds, layerPpi, type Transfer } from './artwork'
@@ -52,7 +53,7 @@ async function embedPhotos(draft: Draft, proofs: ProofView[], modeled: boolean):
   for (const { view } of proofs) {
     if (referencePhotoFor(draft, view, modeled)) continue
     if (isSleeve(view)) urls.add(sleevePhotoPath(draft))
-    else if (modeled) urls.add(PHOTO_URL)
+    else if (modeled) urls.add(draft.garment === 'basic' ? BASIC_PHOTO + view : PHOTO_URL)
     else {
       const { photo, trim } = photoPaths(draft, view)
       urls.add(photo)
@@ -60,6 +61,7 @@ async function embedPhotos(draft: Draft, proofs: ProofView[], modeled: boolean):
     }
   }
   const entries = await Promise.all([...urls].map(async url => {
+    if (url.startsWith(BASIC_PHOTO)) return [url, await basicPhoto(url.endsWith('front') ? 'front' : 'back', draft.colors.basic)]
     if (url === PHOTO_URL) return [url, await prepareModelPhoto()]
     const response = await fetch(url)
     const blob = await response.blob()

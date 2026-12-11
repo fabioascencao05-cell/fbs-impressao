@@ -114,6 +114,7 @@ export default function MockupWorkspace() {
   const [ppi, setPpi] = useState(300)
   const [format, setFormat] = useState<Format>('approval-png')
   const [audience, setAudience] = useState<ProofAudience>('client')
+  const sheetDialog = useRef<HTMLDialogElement>(null)
   const approvalDialog = useRef<HTMLDialogElement>(null)
   const [approval, setApproval] = useState<{ url: string; proof: Awaited<ReturnType<typeof renderApproval>> }>()
   useEffect(() => {
@@ -532,8 +533,10 @@ export default function MockupWorkspace() {
       <div className="mockup-heading">
         <div><h1>Mockup de Camiseta</h1><p>{!loaded ? 'Carregando rascunho…' : storageFailed ? 'Rascunho indisponível neste navegador' : 'Rascunho neste navegador'}</p></div>
         <div className="mockup-heading-actions">
+          {!!batch.length && <small>Indique os locais e adicione as artes à peça antes de enviar.</small>}
+          {pendingText && <small>Atualize o texto para enviar.</small>}
           <Button size="sm" variant="outline" disabled={disabled} onClick={() => { commit(newDraft()); setView('front'); clearTextSelection(); setBatch([]); setImportErrors([]) }}>Novo mockup</Button>
-          <Button size="sm" disabled={disabled || pendingText || !!batch.length || (!draft.layers.length && !hasQueuedTransfer) || !!warnings.length} onClick={sendToSheet}>
+          <Button size="sm" disabled={disabled || pendingText || !!batch.length || (!draft.layers.length && !hasQueuedTransfer)} onClick={() => warnings.length ? sheetDialog.current?.showModal() : sendToSheet()}>
             {!draft.layers.length && hasQueuedTransfer ? 'Retirar artes do projeto da folha' : 'Enviar para Montar Folha'} <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </div>
@@ -834,6 +837,26 @@ export default function MockupWorkspace() {
           </Card>
         </aside>
       </fieldset>
+      <dialog ref={sheetDialog} aria-label="Conferir as medidas para DTF" className="m-auto w-[min(94vw,470px)] rounded-xl bg-card p-5 text-card-foreground shadow-xl backdrop:bg-black/60">
+        <h2 className="mb-3 font-bold">Conferir as medidas para DTF</h2>
+        <p className="text-sm">Confira as artes que ultrapassam a área de aplicação ou a abertura da polo.</p>
+        <ul className="my-3 max-h-[35vh] space-y-2 overflow-auto text-sm">
+          {warnings.map(layer => {
+            const area = sizeFor(measurements, layer.view)
+            const sleeve = isSleeve(layer.view) ? sleeveMeasurements(measurements, layer.view) : undefined
+            const estimated = !sleeve || sleeve.width == null || sleeve.height == null
+            return <li key={layer.id} className="rounded-lg bg-muted p-2">
+              <strong>{VIEWS[layer.view]} · {fmt(layer.width)} × {fmt(layer.width * layer.ratio)} cm</strong>
+              <p>Área {estimated ? 'estimada' : 'informada'} de {fmt(area.w)} × {fmt(area.h)} cm</p>
+            </li>
+          })}
+        </ul>
+        <p className="text-sm">A folha recebe as matrizes completas nas medidas originais, inclusive as partes fora da foto. Confira a peça física antes de imprimir.</p>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button variant="outline" onClick={() => sheetDialog.current?.close()}>Voltar e ajustar</Button>
+          <Button onClick={() => { sheetDialog.current?.close(); sendToSheet() }}>Enviar matrizes planas</Button>
+        </div>
+      </dialog>
       <dialog ref={approvalDialog} className="mockup-proof-dialog" aria-label="Prévia da prancha completa" onClose={() => setApproval(undefined)}>
         {approval && <>
           <div className="mockup-proof-actions">

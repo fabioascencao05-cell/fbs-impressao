@@ -1,3 +1,4 @@
+import { BASIC_PHOTO, basicPhoto } from './basicPhoto'
 import { useEffect, useId, useState } from 'react'
 import { visualWidth, presentationBackground, prepareModelPhoto } from './presentation'
 import { photoProjection, referencePhotoFor, type ReferencePhoto } from './referencePhoto'
@@ -47,7 +48,7 @@ function SideSleevePreview({ draft, view, assets, aspect, numbered, ...controls 
   const transform = `translate(${x} ${y}) scale(${scale})`
   const frame = frameWithPaper(expandFrame({ x: 60, y: 90, w: 880, h: 885 }, aspect), controls.paper, controls.guides, guideCenter(measures, view), (px, py) => ({ x: x + px * scale, y: y + py * scale }))
   const image = { x: 0, y: 0, w: 1000, h: 1000 }
-  const sleeveMask = polo ? 'M0 0H520Q810 110 810 370Q800 610 698 868L690 972H0Z' : 'M0 0H530Q740 55 780 230Q790 530 780 951H0Z'
+  const sleeveMask = polo ? 'M0 0H520Q810 110 810 370Q800 610 698 868L690 972H0Z' : 'M0 0H515Q802 55 795 410Q774 608 782 960H0Z'
   const cuff = 'M110 848Q420 777 700 858L686 964Q425 917 125 969Z'
   const mirrored = side === 'right' ? 'translate(1000 0) scale(-1 1)' : undefined
   const layers = draft.layers.filter(layer => layer.view === view)
@@ -91,14 +92,14 @@ function Tint({ id, color }: { id: string; color: string }) {
   </filter>
 }
 
-function InkLighting({ id, photo, frame, image }: { id: string; photo: string; frame: Rect; image: Rect }) {
+function InkLighting({ id, photo, frame, image, dyed = false }: { dyed?: boolean; id: string; photo: string; frame: Rect; image: Rect }) {
   return <filter id={id} x={frame.x} y={frame.y} width={frame.w} height={frame.h}
     filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
     <feImage href={photo} x={image.x} y={image.y} width={image.w} height={image.h} preserveAspectRatio="none" result="fabric" />
     <feGaussianBlur in="fabric" stdDeviation="1.1" result="folds" />
     <feColorMatrix in="folds" type="matrix" values=".43 .43 .43 0 -.54 .31 .31 .31 0 -.25 0 0 0 0 .5 0 0 0 0 1" result="surface" />
     <feDisplacementMap in="SourceGraphic" in2="surface" scale="6" xChannelSelector="R" yChannelSelector="G" result="warped" />
-    <feColorMatrix in="fabric" type="matrix" values=".14 .14 .14 0 .61 .14 .14 .14 0 .61 .14 .14 .14 0 .61 0 0 0 1 0" result="light" />
+    <feColorMatrix in="fabric" type="matrix" values={dyed ? '.035 .035 .035 0 .92 .035 .035 .035 0 .92 .035 .035 .035 0 .92 0 0 0 1 0' : '.14 .14 .14 0 .61 .14 .14 .14 0 .61 .14 .14 .14 0 .61 0 0 0 1 0'} result="light" />
     <feComposite in="light" in2="warped" operator="in" result="inkLight" />
     <feBlend in="warped" in2="inkLight" mode="multiply" result="shaded" />
     <feColorMatrix in="fabric" type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .05 .05 .05 0 -.10" result="sheen" />
@@ -211,19 +212,23 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   const face = view === 'back' ? 'back' : 'front'
   const front = face === 'front'
   const panel = panelFor(garment, face)
+  const basic = garment === 'basic'
   const [cutout, setCutout] = useState<string>()
   const [backgroundError, setBackgroundError] = useState(false)
   useEffect(() => {
     if (assets) return
     let alive = true
-    prepareModelPhoto().then(url => { if (alive) { setCutout(url); setBackgroundError(false) } }, () => { if (alive) setBackgroundError(true) })
+    const prepared = basic ? basicPhoto(face, colors) : prepareModelPhoto()
+    prepared.then(url => { if (alive) { setCutout(url); setBackgroundError(false) } }, () => { if (alive) setBackgroundError(true) })
     return () => { alive = false }
-  }, [assets])
-  const photo = assets?.[PHOTO_URL] ?? cutout ?? PHOTO_URL
-  const image = { x: -GARMENTS[garment].column * PHOTO_WIDTH, y: front ? 0 : -PHOTO_HEIGHT, w: 1254, h: 1254 }
+  }, [assets, basic, face, colors])
+  const photo = assets?.[basic ? BASIC_PHOTO + face : PHOTO_URL] ?? cutout ?? ''
+
+  const image = basic ? { x: 0, y: 0, w: 418, h: 627 } : { x: -GARMENTS[garment].column * PHOTO_WIDTH, y: front ? 0 : -PHOTO_HEIGHT, w: 1254, h: 1254 }
   let frame = aspect ? { x: 12, y: 32, w: 394, h: garment === 'baby' ? 463 : 502 } : { x: 0, y: 24, w: 418, h: garment === 'baby' ? 490 : 530 }
+  if (basic) frame = { x: 0, y: 0, w: 418, h: 584 }
   const poloTrim = garment === 'polo' ? draft.colors.polo.trim ?? colors.collar : undefined
-  const parts = [
+  const parts = basic ? [] : [
     { path: panel.body, color: colors.body },
     { path: panel.screenLeft, color: front ? colors.right : colors.left },
     { path: panel.screenRight, color: front ? colors.left : colors.right },
@@ -239,8 +244,8 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
     { view: front ? 'left' : 'right', box: panel.rightSleeve, mask: panel.screenRight, angle: -13 },
   ] as const
   const sleeve = sleeves.find(part => part.view === view)
-  const body = wornBody(garment, front)
-  const torso = torsoProjection(profile, face, body, front ? (garment === 'baby' ? 130 : garment === 'polo' ? 88 : 109) : (garment === 'baby' ? 76 : 62), visualWidth(garment, studioProduct(draft) === 'polo'))
+  const body = basic ? { x: front ? 86 : 83, y: 50, w: 249, h: 510 } : wornBody(garment, front)
+  const torso = torsoProjection(profile, face, body, basic ? (front ? 117 : 76) : front ? (garment === 'baby' ? 130 : garment === 'polo' ? 88 : 109) : (garment === 'baby' ? 76 : 62), visualWidth(garment, studioProduct(draft) === 'polo'))
   const p = sleeve ? { ...project(sleeve.box, view), sx: project(sleeve.box, view).scale, sy: project(sleeve.box, view).scale } : torso
   const sleeveTransform = (part: typeof sleeves[number]) => {
     const box = part.box
@@ -289,14 +294,14 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
           <g fill="#fff"><circle cx="200" cy="88" r="3.3" /><circle cx="212" cy="123" r="3.3" /></g>
         </mask>}
       </>}
-      <InkLighting id={`${id}-ink`} photo={photo} frame={frame} image={image} />
+      <InkLighting id={`${id}-ink`} photo={photo} frame={frame} image={image} dyed={basic} />
       {parts.map(({ path, color }, index) => <g key={path}>
         <clipPath id={`${id}-part-${index}`}><path d={path} /></clipPath>
         <Tint id={`${id}-tone-${index}`} color={color} />
       </g>)}
     </defs>
     <clipPath id={`${id}-photo-cell`}><rect x="0" y="0" width={PHOTO_WIDTH} height={PHOTO_HEIGHT} /></clipPath>
-    <image href={photo} x={image.x} y={image.y} width={image.w} height={image.h} clipPath={`url(#${id}-photo-cell)`} />
+    {photo && <image href={photo} x={image.x} y={image.y} width={image.w} height={image.h} clipPath={`url(#${id}-photo-cell)`} />}
     {parts.map(({ path, color }, index) => /^#(f7f7f7|ffffff)$/i.test(color) ? null : <g key={path} clipPath={`url(#${id}-part-${index})`}>
       <image href={photo} x={image.x} y={image.y} width={image.w} height={image.h} filter={`url(#${id}-tone-${index})`} />
     </g>)}
@@ -308,7 +313,7 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
     {/* Outer-sleeve artwork is shown only in its dedicated lateral photograph. */}
     {backgroundError && <text x="12" y="45" fontSize="10" fill="#b42318">Fundo do modelo indisponível. Reabra esta vista.</text>}
     <g clipPath={`url(#${id}-torso)`}>
-      <clipPath id={`${id}-torso`}><path d={panel.body} /></clipPath>
+      <clipPath id={`${id}-torso`}><path d={basic ? 'M84 101H334V521L342 543Q210 583 75 543L84 521Z' : panel.body} /></clipPath>
       <ArtworkPaint layers={layers.filter(layer => layer.view === face)} transform={torsoTransform} inkFilter={inkFilter} />
     </g>
     <ArtworkEditor {...controls} layerItems={layerItems} view={view} draft={draft} transform={transform} />
