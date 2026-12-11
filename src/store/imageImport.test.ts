@@ -48,3 +48,52 @@ it('sem DPI informado usa a sugestão de 300 DPI; um arquivo recusado não alter
   expect(await state.addImages([new File(['text'], 'invalid.txt', { type: 'text/plain' })])).toEqual({ added: 0, skipped: 1 })
   expect(useGangSheetStore.getState().images).toBe(images)
 })
+
+it('envia e reenvia mockups com medida, quantidade e identidade sem perder a folha de outra arte', async () => {
+  const file = new File(['<svg/>'], 'frente.svg', { type: 'image/svg+xml' })
+  const front = { file, widthCm: 25, quantity: 5, transferKey: 'mockup:front', transferGroup: 'mockup', transferFingerprint: 'v1' }
+  const back = { ...front, transferKey: 'mockup:back', widthCm: 27 }
+  const state = useGangSheetStore.getState()
+  await state.addImages([new File(['image'], 'avulsa.webp', { type: 'image/webp' })])
+  const loose = useGangSheetStore.getState().images[0]
+  useGangSheetStore.setState({
+    pages: [{ index: 0, usedHeightCm: loose.heightCm + 4, items: [{
+      ...loose, id: 'posicao-manual', sourceImageId: loose.id, xCm: 3, yCm: 4, angle: 0,
+    }] }],
+  })
+  const layout = useGangSheetStore.getState().pages
+  await state.addImages([], [front, back])
+  const imports = useGangSheetStore.getState().images.slice(1)
+  expect(imports[0]).toMatchObject({ widthCm: 25, heightCm: 12.5, quantity: 5 })
+  expect(useGangSheetStore.getState().pages).toBe(layout)
+  await state.addImages([], [front, back])
+  expect(useGangSheetStore.getState().images.slice(1)).toEqual(imports)
+  await state.addImages([], [front])
+  expect(useGangSheetStore.getState().images).toEqual([loose, imports[0]])
+  expect(useGangSheetStore.getState().pages[0].items[0].id).toBe('posicao-manual')
+})
+
+it('envia a largura definida no Studio para a área visível e atualiza a mesma arte', async () => {
+  const { computeContentBox } = await import('@/lib/trimImage')
+  vi.mocked(computeContentBox).mockResolvedValue({
+    xPx: 200, yPx: 300, widthPx: 1000, heightPx: 500, naturalWidthPx: 1800, naturalHeightPx: 1400,
+  })
+  try {
+    const file = new File(['imagem'], 'studio.png', { type: 'image/png' })
+    const entry = { file, widthCm: 9, quantity: 1, trimToContent: true, effectivePpi: 282,
+      transferKey: 'studio:art', transferFingerprint: 'v1' }
+    const state = useGangSheetStore.getState()
+    await state.addImages([], [entry])
+    const initial = useGangSheetStore.getState().images[0]
+    expect(initial).toMatchObject({ widthCm: 9, heightCm: 4.5, contentXPx: 200, contentWidthPx: 1000, effectivePpi: 282 })
+    await state.addImages([], [entry])
+    expect(useGangSheetStore.getState().images).toEqual([initial])
+    await state.addImages([], [{ ...entry, widthCm: 18, effectivePpi: 141 }])
+    expect(useGangSheetStore.getState().images).toHaveLength(1)
+    expect(useGangSheetStore.getState().images[0]).toMatchObject({ widthCm: 18, heightCm: 9, effectivePpi: 141 })
+  } finally {
+    vi.mocked(computeContentBox).mockResolvedValue({
+      xPx: 0, yPx: 0, widthPx: 1000, heightPx: 500, naturalWidthPx: 1000, naturalHeightPx: 500,
+    })
+  }
+})

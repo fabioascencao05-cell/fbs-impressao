@@ -13,6 +13,10 @@ export interface GangImage {
   aspectRatio: number // trimmed content height / width
   occupancyMask?: OccupancyMask
   sourceDpi?: number
+  transferKey?: string
+  transferGroup?: string
+  transferFingerprint?: string
+  effectivePpi?: number
   quantity: number
   widthCm: number
   heightCm: number

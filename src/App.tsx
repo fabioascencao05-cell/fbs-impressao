@@ -10,6 +10,7 @@ import { ThemeProvider } from '@/components/theme-provider'
 // Loading each route only when opened keeps login and navigation responsive.
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'))
 const StudioPage = lazy(() => import('@/pages/StudioPage'))
+const MockupWorkspace = lazy(() => import('@/components/mockup/MockupWorkspace'))
 const LoginPage = lazy(() => import('@/pages/LoginPage'))
 
 function PageLoading() {
@@ -31,6 +32,7 @@ export default function App() {
               }
             >
               <Route path="/montar" element={<Suspense fallback={<PageLoading />}><DashboardPage /></Suspense>} />
+              <Route path="/mockup" element={<Suspense fallback={<PageLoading />}><MockupWorkspace /></Suspense>} />
               <Route path="/studio" element={<Suspense fallback={<PageLoading />}><StudioPage /></Suspense>} />
             </Route>
             {/* Legacy path kept working. */}

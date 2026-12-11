@@ -21,8 +21,11 @@ export default function ImageQueueItem({ image }: { image: GangImage }) {
     image.contentWidthPx,
     placedWidthsCm.length > 0 ? placedWidthsCm : [image.widthCm]
   )
-  const isPrintReady = isVector || isPrintReadyDpi(effectiveDpi)
-  const qualityLabel = isVector
+  const sourcePpi = image.effectivePpi === undefined ? undefined : image.effectivePpi * image.widthCm / Math.max(...placedWidthsCm, image.widthCm)
+  const isPrintReady = sourcePpi !== undefined ? isPrintReadyDpi(sourcePpi) : isVector || isPrintReadyDpi(effectiveDpi)
+  const qualityLabel = sourcePpi !== undefined
+    ? `${Math.round(sourcePpi)} PPI efetivos na matriz${isPrintReady ? '' : ' · nitidez limitada'}`
+    : isVector
     ? 'SVG · PNG final a 300+ DPI'
     : isPrintReady
       ? `Original preservado · ${Math.round(effectiveDpi)} DPI`
@@ -84,7 +87,7 @@ export default function ImageQueueItem({ image }: { image: GangImage }) {
           Altura: {image.heightCm.toFixed(1)} cm · {image.naturalWidthPx}×{image.naturalHeightPx}px
         </p>
         {!isVector && <p className="text-[10px] text-muted-foreground">
-          {image.sourceDpi ? `Resolução do arquivo: ${Math.round(image.sourceDpi)} DPI` : 'Sem resolução física válida: tamanho sugerido a 300 DPI.'} Medidas em cm editáveis.
+          {image.transferKey?.startsWith('studio:') && image.effectivePpi !== undefined ? 'Largura recebida do Studio.' : image.sourceDpi ? `Resolução do arquivo: ${Math.round(image.sourceDpi)} DPI` : 'Sem resolução física válida: tamanho sugerido a 300 DPI.'} Medidas em cm editáveis.
         </p>}
         <p
           className={`text-[11px] ${isPrintReady ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}

@@ -1,0 +1,107 @@
+import { DEFAULT_COLORS, GARMENTS, type Colors, type Garment, type Measurements, type PoloColors, type View } from './garments'
+import type { PaperGuide } from './physicalScene'
+
+export const FONT_LABELS = { inter: 'Inter', archivo: 'Archivo Black', playfair: 'Playfair Display' } as const
+export type Font = keyof typeof FONT_LABELS
+
+export type TextAlignment = 'left' | 'center' | 'right'
+
+export interface Layer {
+  id: string
+  view: View
+  name: string
+  x: number
+  y: number
+  width: number
+  angle: number
+  ratio: number
+  artwork: string
+  pixels?: number
+  rasterInSvg?: boolean
+  originalArtwork?: string
+  originalPixels?: number
+  trimAlpha?: number
+  trimWarning?: string
+  text?: { value: string; font: Font; color: string; alignment?: TextAlignment; lineSpacing?: number }
+}
+
+export interface Draft {
+  id: string
+  title: string
+  revision?: number
+  updatedAt?: number
+  garment: Garment
+  modeled?: boolean
+  presentationBackground?: string
+  paperGuide?: PaperGuide
+  poloFit?: 'regular' | 'fitted'
+  sizes: Record<Garment, Measurements>
+  colors: Record<Garment, Colors> & { polo: PoloColors }
+  quantity: number
+  layers: Layer[]
+}
+
+export function newDraft(): Draft {
+  return {
+    id: crypto.randomUUID(), title: '', revision: 1, updatedAt: Date.now(), garment: 'basic', quantity: 1, layers: [],
+    sizes: {
+      basic: { ...GARMENTS.basic }, polo: { ...GARMENTS.polo }, baby: { ...GARMENTS.baby },
+    },
+    colors: { basic: { ...DEFAULT_COLORS }, polo: { ...DEFAULT_COLORS }, baby: { ...DEFAULT_COLORS } },
+  }
+}
+
+function openDrafts() {
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open('fbs-impressao-mockup', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('drafts')
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+export async function readDraft() { return readLocalProject<Draft>('active') }
+
+export async function readLocalProject<T>(key: string) {
+  const db = await openDrafts()
+  try {
+    return await new Promise<T | undefined>((resolve, reject) => {
+      const request = db.transaction('drafts').objectStore('drafts').get(key)
+      request.onsuccess = () => resolve(request.result as T | undefined)
+      request.onerror = () => reject(request.error)
+    })
+  } finally {
+    db.close()
+  }
+}
+
+let pendingSave: Promise<void> = Promise.resolve()
+export function saveDraft(draft: Draft) {
+  pendingSave = pendingSave.catch(() => undefined).then(() => saveLocalProject('active', draft))
+  return pendingSave
+}
+
+export async function saveLocalProject<T>(key: string, draft: T) {
+  const db = await openDrafts()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('drafts', 'readwrite')
+      tx.objectStore('drafts').put(draft, key)
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
+      tx.onerror = () => reject(tx.error)
+    })
+  } finally {
+    db.close()
+  }
+}
+
+// Studio and Mockup are lazy routes. A one-shot browser-local transfer avoids
+// uploading customer art or serializing it into the router history.
+let incoming: { file: File; sourceRatio?: number; widthCm?: number } | undefined
+export function passArtToMockup(file: File, sourceRatio?: number, widthCm?: number) { incoming = { file, sourceRatio, widthCm } }
+export function takeStudioArt() {
+  const file = incoming
+  incoming = undefined
+  return file
+}

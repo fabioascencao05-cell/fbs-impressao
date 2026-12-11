@@ -61,7 +61,6 @@ describe('validade do layout DTF', () => {
   })
 
   it.each([
-    ['quantidade', () => useGangSheetStore.getState().updateQuantity('art', 2)],
     ['largura da folha', () => useGangSheetStore.getState().setCanvasWidthCm(56)],
     ['altura insuficiente da página', () => useGangSheetStore.getState().setMaxHeightCm(5)],
     ['espaçamento', () => useGangSheetStore.getState().setItemGapCm(0.5)],
@@ -77,6 +76,20 @@ describe('validade do layout DTF', () => {
 
     expect(useGangSheetStore.getState().pages).toEqual([])
     expect(useGangSheetStore.getState().packingStrategy).toBeNull()
+  })
+
+  it('preserva cópias existentes quando a quantidade aumenta e as outras artes ao redimensionar', () => {
+    const front = sourceImage('front')
+    const back = sourceImage('back')
+    const frontCopy = placed('front-0', front.id, 0)
+    const backCopy = placed('back-0', back.id, 20)
+    useGangSheetStore.setState({ images: [front, back], pages: [{ index: 0, items: [frontCopy, backCopy], usedHeightCm: 30 }] })
+
+    useGangSheetStore.getState().updateQuantity(front.id, 5)
+    expect(useGangSheetStore.getState().pages[0].items).toEqual([frontCopy, backCopy])
+    useGangSheetStore.getState().updateWidthCm(front.id, 25)
+    expect(useGangSheetStore.getState().pages[0].items).toEqual([backCopy])
+    expect(useGangSheetStore.getState().images[0]).toMatchObject({ quantity: 5, widthCm: 25 })
   })
 
   it('reduz a altura usada quando a arte mais baixa é removida', () => {

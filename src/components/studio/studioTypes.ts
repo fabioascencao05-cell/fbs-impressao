@@ -3,6 +3,11 @@ export interface StudioAsset {
   name: string
   /** Object URL of the untouched upload (kept for the before/after view). */
   originalUrl: string
+  originalFile: File
+  originalWidth: number
+  sourceWidth: number
+  printWidth?: string
+  cropped: boolean
   /** Current processed result (starts equal to the upload). */
   resultBlob: Blob
   resultUrl: string
@@ -14,6 +19,7 @@ export interface StudioAsset {
   vectorPathCount: number | null
   /** Editable dot SVG created by the one-colour halftone tool, if practical. */
   halftoneSvg: string | null
+  halftoneApplied?: boolean
   width: number
   height: number
   /** Non-null while an operation runs; holds a human label for the spinner. */

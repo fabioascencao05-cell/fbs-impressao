@@ -1,11 +1,12 @@
 import { NavLink } from 'react-router-dom'
-import { LayoutGrid, Sparkles, LogOut } from 'lucide-react'
+import { LayoutGrid, Sparkles, LogOut, Shirt } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/useAuth'
 import { cn } from '@/lib/utils'
 
 const NAV = [
+  { to: '/mockup', label: 'Mockup', icon: Shirt },
   { to: '/montar', label: 'Montar Folha', icon: LayoutGrid },
   { to: '/studio', label: 'Studio de Imagem', icon: Sparkles },
 ]
@@ -32,6 +33,7 @@ export default function TopNav() {
           <NavLink
             key={to}
             to={to}
+            aria-label={label}
             className={({ isActive }) =>
               cn(
                 'flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all sm:px-4 sm:text-sm',

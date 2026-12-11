@@ -1,4 +1,5 @@
 import JSZip from 'jszip'
+import { EXPORT_END_MARGIN_CM } from './constants'
 import { planUsefulExport } from './exportPlan'
 import { encodeRgbaPng } from './pngWriter'
 import { rotatedAabbCm } from './geometry'
@@ -33,9 +34,10 @@ export async function renderPageToBlob(
   page: PackedPage,
   canvasWidthCm: number,
   maxHeightCm: number,
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (done: number, total: number) => void,
+  fullWidth = false
 ): Promise<Blob> {
-  const plan = planUsefulExport(page, canvasWidthCm, maxHeightCm)
+  const plan = planUsefulExport(page, canvasWidthCm, maxHeightCm, fullWidth)
   const sourceEntries = [...new Set(page.items.map((item) => item.previewUrl))]
   const images = new Map(await Promise.all(sourceEntries.map(async (url) => [url, await loadImage(url)] as const)))
   const canvas = document.createElement('canvas')
@@ -80,16 +82,21 @@ export async function downloadGangSheets(
   canvasWidthCm: number,
   maxHeightCm: number,
   itemGapCm: number,
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (done: number, total: number) => void,
+  { allowsExtension = true, fullWidth = false } = {}
 ) {
   const nonEmptyPages = pages.filter((page) => page.items.length > 0)
   if (nonEmptyPages.length === 0) return []
-  const issues = validateLayout(nonEmptyPages, canvasWidthCm, packingHeightLimitCm(maxHeightCm), itemGapCm)
+  const issues = validateLayout(nonEmptyPages, canvasWidthCm, packingHeightLimitCm(maxHeightCm, allowsExtension), itemGapCm)
   const outside = issues.find((issue) => issue.type === 'outside-sheet')
   if (outside) throw new Error(`${outside.message} Mova a arte para dentro da folha para evitar cortes no arquivo.`)
-  // Cutting-space/box intersections are advisory. The user's manual layout
-  // remains authoritative: never force a repack or silently move artwork.
-  const plans = nonEmptyPages.map((page) => planUsefulExport(page, canvasWidthCm, maxHeightCm))
+  const overlap = issues.find(issue => issue.type === 'overlap')
+  if (overlap) throw new Error(overlap.message)
+  if (!allowsExtension && nonEmptyPages.some(page => {
+    const bottom = page.items.reduce((max, item) => Math.max(max, item.yCm + rotatedAabbCm(item.widthCm, item.heightCm, item.angle).hCm), 0)
+    return bottom + EXPORT_END_MARGIN_CM > maxHeightCm + 1e-6
+  })) throw new Error('Reserve 1 mm no final da folha para a margem de corte.')
+  const plans = nonEmptyPages.map((page) => planUsefulExport(page, canvasWidthCm, maxHeightCm, fullWidth))
   const filename = (index: number) => {
     const plan = plans[index]
     const width = (plan.widthPx / plan.pxPerCm).toFixed(2)
@@ -99,7 +106,7 @@ export async function downloadGangSheets(
 
   if (nonEmptyPages.length === 1) {
     const page = nonEmptyPages[0]
-    triggerDownload(await renderPageToBlob(page, canvasWidthCm, maxHeightCm, onProgress), filename(0))
+    triggerDownload(await renderPageToBlob(page, canvasWidthCm, maxHeightCm, onProgress, fullWidth), filename(0))
     return issues
   }
 
@@ -108,7 +115,7 @@ export async function downloadGangSheets(
   let completedRows = 0
   for (const [index, page] of nonEmptyPages.entries()) {
     const blob = await renderPageToBlob(page, canvasWidthCm, maxHeightCm,
-      (done) => onProgress?.(completedRows + done, totalRows))
+      (done) => onProgress?.(completedRows + done, totalRows), fullWidth)
     zip.file(filename(index), await blob.arrayBuffer())
     completedRows += plans[index].heightPx
   }
