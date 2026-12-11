@@ -1,6 +1,6 @@
 import { canvasToBlob, downloadBlob, loadImageFromBlob } from '@/lib/imageTools/imageUtils'
 import { changeDpiBlob } from 'changedpi'
-import { dataUrl, layerBounds, type Transfer } from './artwork'
+import { dataUrl, layerBounds, layerPpi, type Transfer } from './artwork'
 import type { Draft } from './draft'
 import { GarmentPreview } from './GarmentPreview'
 import { chartSize, GARMENTS, isSleeve, PHOTO_URL, sizeFor, VIEW_KEYS, VIEWS, type View } from './garments'
@@ -257,6 +257,7 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
     dimensions: `${fmt.format(layer.width)} × ${fmt.format(layer.width * layer.ratio)} cm`,
     notes: placementNotes(draft, layer),
     angle: fmt.format(layer.angle),
+    resolution: layerPpi(layer),
   })))
   const rowHeight = designer ? 147 : 81
   const height = Math.max(2800, measuresY + Math.max(1, rows.length) * rowHeight + 145)
@@ -348,7 +349,7 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
     if (designer) {
       ctx.font = '36px sans-serif'
       ctx.fillText(`${row.notes[0]} · ${row.notes[1]}`, margin + 23, y + 94, contentWidth - 46)
-      ctx.fillText(`Matriz DTF: ${VIEWS[row.view]} · Rotação ${row.angle}° · ${draft.quantity} peça(s)`, margin + 23, y + 134, contentWidth - 46)
+      ctx.fillText(`Matriz DTF: ${VIEWS[row.view]} · Rotação ${row.angle}° · ${draft.quantity} peça(s)${row.resolution === undefined ? '' : ` · Origem raster ${Math.round(row.resolution)} PPI efetivos`}`, margin + 23, y + 134, contentWidth - 46)
     }
   })
   ctx.fillStyle = '#516578'

@@ -215,17 +215,20 @@ function greatestCommonDivisor(a: number, b: number): number {
 
 export function composeTransfer(layers: Layer[], view: View, garment: Garment, ppi: number) {
   const boxes = layers.map(layerBounds)
-  // Round the *outside* of the transfer to 0.01 cm so rounding never clips ink.
-  const x = Math.floor((Math.min(...boxes.map(box => box.x)) + 1e-9) * 100) / 100
-  const y = Math.floor((Math.min(...boxes.map(box => box.y)) + 1e-9) * 100) / 100
-  const w = Math.round((Math.ceil((Math.max(...boxes.map(box => box.x + box.w)) - 1e-9) * 100) / 100 - x) * 100) / 100
-  const h = Math.round((Math.ceil((Math.max(...boxes.map(box => box.y + box.h)) - 1e-9) * 100) / 100 - y) * 100) / 100
+  const flatSingle = layers.length === 1 && layers[0].angle % 360 === 0 ? boxes[0] : undefined
+  // When combining applications, round the outside to avoid clipping the ink.
+  const x = flatSingle?.x ?? Math.floor((Math.min(...boxes.map(box => box.x)) + 1e-9) * 100) / 100
+  const y = flatSingle?.y ?? Math.floor((Math.min(...boxes.map(box => box.y)) + 1e-9) * 100) / 100
+  const w = flatSingle ? Math.max(.01, Math.round(flatSingle.w * 100) / 100)
+    : Math.round((Math.ceil((Math.max(...boxes.map(box => box.x + box.w)) - 1e-9) * 100) / 100 - x) * 100) / 100
+  const h = flatSingle ? Math.max(.01, Math.round(flatSingle.h * 100) / 100)
+    : Math.round((Math.ceil((Math.max(...boxes.map(box => box.y + box.h)) - 1e-9) * 100) / 100 - y) * 100) / 100
   const pxPerCm = ppi / 2.54
   const widthPx = Math.ceil(w * pxPerCm)
   const heightPx = Math.ceil(h * pxPerCm)
   if (widthPx * heightPx > 60_000_000 || widthPx > 15000 || heightPx > 15000) throw new Error('A arte excede o tamanho de exportação. Confira as medidas ou selecione 300 PPI.')
   const content = layers.map(layer => `<g transform="translate(${layer.x} ${layer.y}) rotate(${layer.angle})">${namespacedMarkup(layer)}</g>`).join('')
-  const svg = `<svg xmlns="${SVG_NS}" width="${widthPx}" height="${heightPx}" viewBox="${x} ${y} ${w} ${h}" preserveAspectRatio="none">${content}</svg>`
+  const svg = `<svg xmlns="${SVG_NS}" width="${widthPx}" height="${heightPx}" viewBox="${x} ${y} ${flatSingle?.w ?? w} ${flatSingle?.h ?? h}" preserveAspectRatio="none">${content}</svg>`
   const name = `${GARMENTS[garment].label} - ${VIEWS[view]} - ${w}x${h}cm`
   const resolutions = layers.map(layerPpi).filter((dpi): dpi is number => dpi !== undefined)
   const unitsW = Math.round(w * 100), unitsH = Math.round(h * 100)
