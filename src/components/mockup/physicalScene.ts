@@ -50,10 +50,10 @@ export function frameWithPaper(frame: Rect, paper: PaperGuide | undefined, enabl
     h: Math.max(frame.y + frame.h, ...corners.map(point => point.y + 5)) - y }
 }
 
-export function guideCenter(layers: Layer[], selected: string | undefined, measures: Measurements, view: View) {
-  const layer = layers.find(item => item.id === selected && item.view === view)
+export function guideCenter(measures: Measurements, view: View) {
+  // The viewport must never depend on a moving layer or its selection.
   const size = sizeFor(measures, view)
-  return { x: layer?.x ?? size.w / 2, y: layer?.y ?? size.h / 2 }
+  return { x: size.w / 2, y: size.h / 2 }
 }
 
 export function wornBody(garment: Garment, front: boolean): Rect {

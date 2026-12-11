@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { guidedPosition, outsidePrintArea } from './artwork'
+import { guidedPosition, outsidePrintArea, recoverLostLayer } from './artwork'
 import type { Layer } from './draft'
 
 const layer: Layer = {
@@ -22,4 +22,18 @@ describe('posições guiadas de estampa', () => {
     expect(outsidePrintArea(moved, area, 'polo')).toBe(false)
     expect(moved.y).toBeGreaterThan(area.h * .29)
   })
+})
+
+it('recupera o Y perdido no rascunho sem modificar a matriz de 9 cm', () => {
+  const lost = { ...layer, view: 'front' as const, x: 38.54, y: -101.57, width: 9, ratio: 6.63 / 9 }
+  const recovered = recoverLostLayer(lost, area, 'basic')
+  expect(outsidePrintArea(recovered, area, 'basic')).toBe(false)
+  expect(recovered).toEqual({ ...lost, x: area.w / 2, y: area.h / 3 })
+  expect(recoverLostLayer(recovered, area, 'basic')).toBe(recovered)
+  expect(lost.y).toBe(-101.57)
+})
+
+it('preserva arte que ainda está parcialmente visível', () => {
+  const partial = { ...layer, x: 5, y: 1, angle: 45 }
+  expect(recoverLostLayer(partial, area, 'basic')).toBe(partial)
 })

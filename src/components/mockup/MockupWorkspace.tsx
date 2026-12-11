@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
-import { artUrl, layerBounds, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
+import { artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
 import { fitToPaper, paperSize, resizePlacement } from './physicalScene'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, sleeveMeasurements, VIEW_KEYS, VIEWS, type Garment, type Measurements, type SleeveMeasurements, type View } from './garments'
@@ -75,6 +75,8 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 
 interface Drag {
   id: string
+  pointerId: number
+  inverse: DOMMatrix
   start: DOMPoint
   layer: Layer
   scale: boolean
@@ -229,7 +231,12 @@ export default function MockupWorkspace() {
         }
       }
       if (alive) {
-        setDraft(next)
+        const recovered = next.layers.map(layer => recoverLostLayer(layer, sizeFor(next.sizes[next.garment], layer.view), next.garment))
+        if (recovered.some((layer, i) => layer !== next.layers[i])) {
+          history.current = [next]
+          setDraft({ ...next, layers: recovered, revision: (next.revision ?? 1) + 1, updatedAt: Date.now() })
+          toast({ title: 'Arte fora da peça recuperada', description: 'Confira a posição antes de aprovar. Use Desfazer se necessário.' })
+        } else setDraft(next)
         setLoaded(true)
       }
     }
@@ -420,36 +427,50 @@ export default function MockupWorkspace() {
     return () => window.removeEventListener('keydown', key)
   }, [busy, undo, selected, removeLayer])
 
-  function pointerPosition(event: PointerEvent) {
-    const transform = canvasRef.current?.querySelector<SVGGElement>('[data-print-area]')?.getScreenCTM()
-    return transform ? new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse()) : undefined
-  }
-
   function startDrag(event: PointerEvent<SVGElement>, layer: Layer, scale = false) {
-    const start = pointerPosition(event)
-    if (!start || busy || (pendingText && layer.id !== activeId)) return
+    if (drag.current || !event.isPrimary || event.button !== 0 || busy || (pendingText && layer.id !== activeId)) return
+    const inverse = canvasRef.current?.querySelector<SVGGElement>('[data-print-area]')?.getScreenCTM()?.inverse()
+    if (!inverse || !Number.isFinite(inverse.a)) return
+    const start = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse)
     event.preventDefault()
     canvasRef.current?.focus({ preventScroll: true })
-    event.currentTarget.setPointerCapture(event.pointerId)
+    canvasRef.current?.setPointerCapture(event.pointerId)
     selectLayer(layer)
-    drag.current = { id: layer.id, start, layer, scale, original: draft, moved: false }
+    drag.current = { id: layer.id, pointerId: event.pointerId, inverse, start, layer, scale, original: draft, moved: false }
   }
 
   function moveDrag(event: PointerEvent) {
     const active = drag.current
-    const p = pointerPosition(event)
-    if (!active || !p) return
+    if (!active || event.pointerId !== active.pointerId) return
+    if (!(event.buttons & 1)) return stopDrag(event)
+    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(active.inverse)
     const origin = active.layer
     const round = (n: number) => Math.round(n * 100) / 100
     const distance = (point: DOMPoint) => Math.hypot(point.x - origin.x, point.y - origin.y)
     const patch = active.scale
-      ? { width: Math.max(.1, round(origin.width * distance(p) / Math.max(.05, distance(active.start)))) }
-      : { x: round(origin.x + p.x - active.start.x), y: round(origin.y + p.y - active.start.y) }
+      ? { width: Math.min(150, Math.max(.1, round(origin.width * distance(p) / Math.max(.05, distance(active.start))))) }
+      : dragPosition(origin, round(origin.x + p.x - active.start.x), round(origin.y + p.y - active.start.y))
     active.moved = true
     setDraft(state => ({ ...state, layers: state.layers.map(layer => layer.id === active.id ? { ...layer, ...patch } : layer) }))
   }
 
-  function stopDrag() {
+  function dragPosition(layer: Layer, x: number, y: number) {
+    // Clamp axes independently. The placket warning must not push a dragged logo down.
+    const box = layerBounds(layer)
+    const base = visualWidth(draft.garment, fitted)
+    const fixed = !ownPhoto && !isSleeve(view)
+    const w = fixed ? Math.min(dimensions.w, base * .9) : dimensions.w
+    const h = fixed ? Math.min(dimensions.h, base * (view === 'front' ? 1.24 : 1.44)) : dimensions.h
+    const offset = (dimensions.w - w) / 2
+    const clamp = (value: number, start: number, end: number, original: number) =>
+      Math.max(Math.min(start, original), Math.min(Math.max(end, original), value))
+    const dx = Math.min(w, box.w) / 2
+    const dy = Math.min(h, box.h) / 2
+    return { x: clamp(x, offset + dx, offset + w - dx, layer.x), y: clamp(y, dy, h - dy, layer.y) }
+  }
+
+  function stopDrag(event: PointerEvent) {
+    if (drag.current?.pointerId !== event.pointerId) return
     if (drag.current?.moved) {
       remember(drag.current.original)
       setDraft(state => ({ ...state, revision: (state.revision ?? 1) + 1, updatedAt: Date.now() }))
@@ -673,7 +694,7 @@ export default function MockupWorkspace() {
             </button>)}
           </div>
           <div data-torso={!isSleeve(view) && !ownPhoto} ref={canvasRef} tabIndex={-1} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`}
-            onPointerMove={moveDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag}
+            onPointerMove={moveDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}
             onDragOver={event => { event.preventDefault(); setDraggingOver(true) }}
             onDragLeave={() => setDraggingOver(false)}
             onDrop={event => { event.preventDefault(); setDraggingOver(false); addImagesToBatch(Array.from(event.dataTransfer.files)) }}>
@@ -695,7 +716,7 @@ export default function MockupWorkspace() {
             <button type="button" disabled={!selected} onClick={() => {
               if (selected) patchLayer({ width: fitToPaper(selected.ratio, paper, selected.angle) })
             }}>Ajustar arte à {paper.format}</button>
-            <small>A guia acompanha a seleção. Escolher a folha não redimensiona a arte. {fmt(paperSize(paper).w)} × {fmt(paperSize(paper).h)} cm.</small>
+            <small>A guia fica fixa na peça. Escolher a folha não redimensiona a arte. {fmt(paperSize(paper).w)} × {fmt(paperSize(paper).h)} cm.</small>
           </div>
           <footer className="mockup-stage-footer">
             {modeled && fitted && !ownPhoto && <span>Vista ilustrativa da polo. Cadastre a foto própria desta vista para mostrar a peça vestida.</span>}

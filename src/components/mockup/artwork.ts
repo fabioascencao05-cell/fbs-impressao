@@ -209,6 +209,12 @@ export function guidedPosition(layer: Layer, size: Pick<Rect, 'w' | 'h'>, garmen
   return next
 }
 
+export function recoverLostLayer(layer: Layer, size: Pick<Rect, 'w' | 'h'>, garment: Garment) {
+  const box = layerBounds(layer)
+  if (box.x < size.w && box.x + box.w > 0 && box.y < size.h && box.y + box.h > 0) return layer
+  return { ...layer, ...guidedPosition(layer, size, garment, size.w / 2, size.h / 3) }
+}
+
 function namespacedMarkup(layer: Layer) {
   const svg = parseSvg(layer.artwork)
   const ids = new Map<string, string>()

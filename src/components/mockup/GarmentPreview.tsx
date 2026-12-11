@@ -45,7 +45,7 @@ function SideSleevePreview({ draft, view, assets, aspect, numbered, ...controls 
   const x = center - size.w * scale / 2
   const y = 845 - (sleeveMeasurements(measures, side).hemGap ?? 1.5) * scale - size.h * scale
   const transform = `translate(${x} ${y}) scale(${scale})`
-  const frame = frameWithPaper(expandFrame({ x: 60, y: 90, w: 880, h: 885 }, aspect), controls.paper, controls.guides, guideCenter(draft.layers, controls.selected, measures, view), (px, py) => ({ x: x + px * scale, y: y + py * scale }))
+  const frame = frameWithPaper(expandFrame({ x: 60, y: 90, w: 880, h: 885 }, aspect), controls.paper, controls.guides, guideCenter(measures, view), (px, py) => ({ x: x + px * scale, y: y + py * scale }))
   const image = { x: 0, y: 0, w: 1000, h: 1000 }
   const sleeveMask = polo ? 'M0 0H520Q810 110 810 370Q800 610 698 868L690 972H0Z' : 'M0 0H530Q740 55 780 230Q790 530 780 951H0Z'
   const cuff = 'M110 848Q420 777 700 858L686 964Q425 917 125 969Z'
@@ -147,7 +147,7 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
   const { garment, layers } = draft
   const colors = draft.colors[garment]
   const { panel, image, frame: photoFrame, active, face } = studioPhotoScene(draft, view, detail, aspect, visualWidth(garment, studioProduct(draft) === 'polo'))
-  const frame = frameWithPaper(photoFrame, controls.paper, controls.guides, guideCenter(layers, controls.selected, draft.sizes[garment], view), (x, y) => studioPoint(active, draft, x, y))
+  const frame = frameWithPaper(photoFrame, controls.paper, controls.guides, guideCenter(draft.sizes[garment], view), (x, y) => studioPoint(active, draft, x, y))
   const paths = photoPaths(draft, view)
   const photo = assets?.[paths.photo] ?? paths.photo
   const trim = paths.trim ? assets?.[paths.trim] ?? paths.trim : undefined
@@ -264,7 +264,7 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
       if (right - x > 18 && bottom - y > 18) frame = { x, y, w: right - x, h: bottom - y }
     }
   }
-  frame = frameWithPaper(expandFrame(frame, aspect), controls.paper, controls.guides, guideCenter(layers, controls.selected, profile, view), (x, y) => ({ x: p.x + x * p.sx, y: p.y + y * p.sy }))
+  frame = frameWithPaper(expandFrame(frame, aspect), controls.paper, controls.guides, guideCenter(profile, view), (x, y) => ({ x: p.x + x * p.sx, y: p.y + y * p.sy }))
   const inkFilter = `url(#${id}-ink)`
   const layerItems = layers.filter(layer => layer.view === view)
   const transform = sleeve ? sleeveTransform(sleeve) : torso.transform
@@ -339,7 +339,7 @@ function ReferencePreview({ draft, view, photo, detail, numbered, aspect, ...con
     const w = photo.width * .5, h = photo.height * .27
     crop = { x: Math.min(photo.width - w, Math.max(0, neck.x - w / 2)), y: Math.min(photo.height - h, Math.max(0, neck.y - h / 2)), w, h }
   }
-  const frame = frameWithPaper(expandFrame(crop, aspect), controls.paper, controls.guides, guideCenter(layers, controls.selected, measures, view), point)
+  const frame = frameWithPaper(expandFrame(crop, aspect), controls.paper, controls.guides, guideCenter(measures, view), point)
   return <SvgFrame id={id} frame={frame} background={presentationBackground(draft)} label={`${labelFor(draft, view, detail)} · Foto própria`}>
     <defs>
       <clipPath id={`${id}-photo-area`}><rect transform={transform} width={area.w} height={area.h} /></clipPath>

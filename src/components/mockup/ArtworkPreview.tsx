@@ -35,9 +35,8 @@ export function ArtworkEditor({ layerItems, view, draft, transform, selected, gu
 }) {
   const size = sizeFor(draft.sizes[draft.garment], view)
   const sheet = paper ? paperSize(paper) : undefined
-  const target = layerItems.find(layer => layer.id === selected)
-  const sheetX = (target?.x ?? size.w / 2) - (sheet?.w ?? 0) / 2
-  const sheetY = (target?.y ?? size.h / 2) - (sheet?.h ?? 0) / 2
+  const sheetX = size.w / 2 - (sheet?.w ?? 0) / 2
+  const sheetY = size.h / 2 - (sheet?.h ?? 0) / 2
   return <g transform={transform} data-print-area={view}>
     {guides && sheet && paper && <g data-paper={paper.format} data-width-cm={sheet.w} data-height-cm={sheet.h} pointerEvents="none">
       <rect x={sheetX} y={sheetY} width={sheet.w} height={sheet.h} fill="#fff" fillOpacity=".12" stroke="#0784bc" strokeWidth=".16" strokeDasharray=".7 .35" />
