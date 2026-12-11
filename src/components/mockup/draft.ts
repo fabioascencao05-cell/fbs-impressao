@@ -1,5 +1,6 @@
 import { DEFAULT_COLORS, GARMENTS, type Colors, type Garment, type Measurements, type PoloColors, type View } from './garments'
 import type { PaperGuide } from './physicalScene'
+import type { ReferencePhoto } from './referencePhoto'
 
 export const FONT_LABELS = { inter: 'Inter', archivo: 'Archivo Black', playfair: 'Playfair Display' } as const
 export type Font = keyof typeof FONT_LABELS
@@ -35,6 +36,7 @@ export interface Draft {
   presentationBackground?: string
   paperGuide?: PaperGuide
   poloFit?: 'regular' | 'fitted'
+  referencePhotos?: Partial<Record<View, ReferencePhoto>>
   sizes: Record<Garment, Measurements>
   colors: Record<Garment, Colors> & { polo: PoloColors }
   quantity: number

@@ -9,11 +9,14 @@ import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
 import { fitToPaper, paperSize, resizePlacement } from './physicalScene'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
-import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, VIEW_KEYS, VIEWS, type Garment, type Measurements, type View } from './garments'
+import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, sleeveMeasurements, VIEW_KEYS, VIEWS, type Garment, type Measurements, type SleeveMeasurements, type View } from './garments'
 import type { renderApproval } from './downloads'
 import type { ProofAudience } from './proofLayout'
 import { GarmentPreview } from './GarmentPreview'
 import { DEFAULT_BACKGROUND, presentationBackground } from './presentation'
+import { PhotoCalibrationPanel } from './PhotoCalibrationPanel'
+import { referencePhotoFor } from './referencePhoto'
+import { studioProduct } from './studioPhotos'
 import './mockup.css'
 
 const COLOR_LABELS = { all: 'Peça inteira', body: 'Corpo', collar: 'Gola', left: 'Manga esquerda', right: 'Manga direita', trim: 'Frisos', cuffs: 'Punhos', buttons: 'Botões' } as const
@@ -126,6 +129,8 @@ export default function MockupWorkspace() {
   const latestDraft = useRef<Draft>()
 
   const measurements = draft.sizes[draft.garment]
+  const fitted = studioProduct(draft) === 'polo'
+  const ownPhoto = referencePhotoFor(draft, view, modeled)
   const colors = draft.colors[draft.garment]
   const dimensions = sizeFor(measurements, view)
   const finish = colorPart === 'trim' || colorPart === 'cuffs' || colorPart === 'buttons'
@@ -179,6 +184,11 @@ export default function MockupWorkspace() {
 
   function updateMeasurement(key: keyof Measurements, value: number | undefined) {
     updateProfile(draft.garment, { ...measurements, [key]: value })
+  }
+
+  function updateSleeve(side: 'left' | 'right', key: keyof SleeveMeasurements, value: number | undefined) {
+    const sleeves = measurements.sleeveBySide
+    updateProfile(draft.garment, { ...measurements, sleeveBySide: { ...sleeves, [side]: { ...sleeves?.[side], [key]: value } } })
   }
 
   useEffect(() => {
@@ -541,6 +551,23 @@ export default function MockupWorkspace() {
               })}
               <p>Cotas da gola pendentes até registrar a distância até o topo da guia. Use valor negativo se o topo da guia estiver acima da gola.</p>
               <p>Use a peça aberta. {measurements.sleeveWidth && measurements.sleeveHeight ? 'Área útil informada para as mangas.' : 'A área útil das mangas é estimada até você informar largura e altura medidas.'}</p>
+              {(['left', 'right'] as const).map(side => {
+                const values = measurements.sleeveBySide?.[side]
+                const effective = sleeveMeasurements(measurements, side)
+                const size = sizeFor(measurements, side)
+                return <details key={side} className="mockup-details">
+                  <summary>{VIEWS[side]} de quem veste</summary>
+                  <NumberField title={`${VIEWS[side]} — largura útil (cm)`} min={1} max={45} value={values?.width}
+                    placeholder={`${fmt(size.w)} (${effective.width === undefined ? 'estimativa' : 'geral'})`}
+                    onChange={value => updateSleeve(side, 'width', value)} onClear={() => updateSleeve(side, 'width', undefined)} />
+                  <NumberField title={`${VIEWS[side]} — altura útil (cm)`} min={1} max={45} value={values?.height}
+                    placeholder={`${fmt(size.h)} (${effective.height === undefined ? 'estimativa' : 'geral'})`}
+                    onChange={value => updateSleeve(side, 'height', value)} onClear={() => updateSleeve(side, 'height', undefined)} />
+                  <NumberField title={`${VIEWS[side]} — distância até a barra (cm)`} min={0} max={20} value={values?.hemGap}
+                    placeholder={effective.hemGap === undefined ? 'A medir' : `${fmt(effective.hemGap)} (geral)`}
+                    onChange={value => updateSleeve(side, 'hemGap', value)} onClear={() => updateSleeve(side, 'hemGap', undefined)} />
+                </details>
+              })}
             </details>
           </Card>
 
@@ -629,12 +656,14 @@ export default function MockupWorkspace() {
             <GarmentPreview draft={draft} view={view} modeled={modeled} selected={activeId} guides={guides} paper={paper} onPointerDown={startDrag} />
             {busy && <div className="mockup-loading" role="status">{busy}</div>}
           </div>
+          {modeled && fitted && <PhotoCalibrationPanel key={`${view}:${measurements.width}:${measurements.height}`} draft={draft} view={view}
+            onSave={photo => commit({ ...draft, referencePhotos: { ...draft.referencePhotos, [view]: photo } })} />}
           <div className="mockup-paper-controls" aria-label="Fundo da apresentação">
             <label>Fundo das fotos <select aria-label="Fundo das fotos" value={[DEFAULT_BACKGROUND, '#ffffff', 'transparent'].includes(presentationBackground(draft)) ? presentationBackground(draft) : 'custom'} onChange={event => commit({ ...draft, presentationBackground: event.target.value === 'custom' ? '#e8dfd2' : event.target.value })}>
               <option value={DEFAULT_BACKGROUND}>Cinza</option><option value="#ffffff">Branco</option><option value="transparent">Transparente</option><option value="custom">Personalizado</option>
             </select></label>
             <label>Cor personalizada <input type="color" aria-label="Cor personalizada do fundo" value={presentationBackground(draft) === 'transparent' ? DEFAULT_BACKGROUND : presentationBackground(draft)} onChange={event => commit({ ...draft, presentationBackground: event.target.value })} /></label>
-            <small>A cor é aplicada à prévia e às exportações. Transparência no PNG; o papel do PDF permanece branco.</small>
+            <small>{ownPhoto ? 'A foto própria mantém o fundo da captura. Use um PNG transparente para trocar o fundo da foto.' : 'A cor é aplicada à prévia e às exportações. Transparência no PNG; o papel do PDF permanece branco.'}</small>
           </div>
           <div className="mockup-paper-controls">
             <label>Guia de tamanho <select aria-label="Guia de tamanho" value={paper.format} onChange={event => commit({ ...draft, paperGuide: { ...paper, format: event.target.value as 'A4' | 'A3' } })}><option value="A4">A4 · 21 × 29,7 cm</option><option value="A3">A3 · 29,7 × 42 cm</option></select></label>
@@ -645,12 +674,11 @@ export default function MockupWorkspace() {
             <small>A guia acompanha a seleção. Escolher a folha não redimensiona a arte. {fmt(paperSize(paper).w)} × {fmt(paperSize(paper).h)} cm.</small>
           </div>
           <footer className="mockup-stage-footer">
-            {modeled && draft.garment === 'polo' && (draft.poloFit === 'fitted' || chartSize('polo', measurements)?.startsWith('Feminina')) &&
-              <span>Foto com modelo genérica para polo. O corte feminino está em Estúdio.</span>}
+            {modeled && fitted && !ownPhoto && <span>Vista ilustrativa da polo. Cadastre a foto própria desta vista para mostrar a peça vestida.</span>}
             <span>Área de aplicação {fmt(dimensions.w)} × {fmt(dimensions.h)} cm</span>
             <label><input type="checkbox" checked={guides} onChange={event => setGuides(event.target.checked)} /> Guias</label>
           </footer>
-          <p className="mockup-calibration-note">Projeção fotográfica estimada. As medidas em cm pertencem à arte plana; a calibração final exige referências da peça FBS.{isSleeve(view) ? ' Detalhe lateral simulado, sem alterar a matriz.' : ''}</p>
+          <p className="mockup-calibration-note">{ownPhoto ? 'Posição projetada a partir dos pontos marcados na foto. As dimensões de produção pertencem à arte plana.' : `Projeção fotográfica estimada. As medidas em cm pertencem à arte plana; a calibração final exige referências da peça FBS.${isSleeve(view) ? ' Detalhe lateral simulado, sem alterar a matriz.' : ''}`}</p>
         </section>
 
         <aside className="mockup-controls">

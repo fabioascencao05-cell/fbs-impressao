@@ -1,6 +1,6 @@
 import { layerBounds } from './artwork'
 import type { Draft, Layer } from './draft'
-import { isSleeve, sizeFor, type Rect } from './garments'
+import { isSleeve, sizeFor, sleeveMeasurements, type Rect } from './garments'
 
 export type ProofAudience = 'client' | 'designer'
 const digits = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
@@ -31,8 +31,9 @@ export function placementNotes(draft: Draft, layer: Layer) {
   const bounds = layerBounds(layer)
   const swing = layer.x - size.w / 2
   if (isSleeve(view)) {
-    const reference = measures.sleeveHeight !== undefined && measures.sleeveWidth !== undefined && measures.sleeveHemGap !== undefined
-      ? `${digits.format(measures.sleeveHemGap + size.h - bounds.y - bounds.h)} cm da barra da manga até a borda inferior`
+    const sleeve = sleeveMeasurements(measures, view)
+    const reference = sleeve.height !== undefined && sleeve.width !== undefined && sleeve.hemGap !== undefined
+      ? `${digits.format(sleeve.hemGap + size.h - bounds.y - bounds.h)} cm da barra da manga até a borda inferior`
       : 'Cota até a barra pendente'
     const across = Math.abs(swing) < .005 ? 'Centro da arte no eixo da área útil' : `Centro da arte a ${digits.format(Math.abs(swing))} cm do eixo da área útil, em direção ${(view === 'left') === (swing > 0) ? 'à borda externa' : 'ao corpo'}`
     return [across, reference]

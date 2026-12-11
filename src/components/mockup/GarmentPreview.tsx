@@ -1,12 +1,13 @@
 import { useEffect, useId, useState } from 'react'
 import { presentationBackground, prepareModelPhoto } from './presentation'
+import { photoProjection, referencePhotoFor, type ReferencePhoto } from './referencePhoto'
 import { sleeveColorAssets, sleeveColors, sleeveToneKey } from './sleeveAssets'
 import type { Draft, Layer } from './draft'
 import { layerBounds } from './artwork'
 import { expandFrame } from './proofLayout'
 import { torsoProjection, wornBody, sleevePhotoPath, frameWithPaper, guideCenter } from './physicalScene'
 import { ArtworkEditor, ArtworkMarkers, ArtworkPaint, type ArtworkControls } from './ArtworkPreview'
-import { GARMENTS, isSleeve, panelFor, PHOTO_HEIGHT, PHOTO_URL, PHOTO_WIDTH, sizeFor, VIEWS, type Rect, type View } from './garments'
+import { GARMENTS, isSleeve, panelFor, PHOTO_HEIGHT, PHOTO_URL, PHOTO_WIDTH, sizeFor, sleeveMeasurements, VIEWS, type Rect, type View } from './garments'
 import { photoPaths, projectionTransform, STUDIO_HEIGHT, STUDIO_WIDTH, studioPhotoScene, type PhotoAssets, type PhotoDetail, type PrintProjection } from './studioPhotos'
 
 interface PreviewProps extends ArtworkControls {
@@ -42,7 +43,7 @@ function SideSleevePreview({ draft, view, assets, aspect, numbered, ...controls 
   const scale = 820 / measures.sleeve
   const center = side === 'left' ? 450 : 550
   const x = center - size.w * scale / 2
-  const y = 845 - (measures.sleeveHemGap ?? 1.5) * scale - size.h * scale
+  const y = 845 - (sleeveMeasurements(measures, side).hemGap ?? 1.5) * scale - size.h * scale
   const transform = `translate(${x} ${y}) scale(${scale})`
   const frame = frameWithPaper(expandFrame({ x: 60, y: 90, w: 880, h: 885 }, aspect), controls.paper, controls.guides, guideCenter(draft.layers, controls.selected, measures, view), (px, py) => ({ x: x + px * scale, y: y + py * scale }))
   const image = { x: 0, y: 0, w: 1000, h: 1000 }
@@ -315,7 +316,45 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   </SvgFrame>
 }
 
+function ReferencePreview({ draft, view, photo, detail, numbered, aspect, ...controls }: PreviewProps & { photo: ReferencePhoto }) {
+  const id = useId().replace(/[^\w-]/g, '')
+  const measures = draft.sizes[draft.garment]
+  const area = sizeFor(measures, view)
+  const layers = draft.layers.filter(layer => layer.view === view)
+  const { point, transform } = photoProjection(photo.corners, area.w, area.h)
+  const image = { x: 0, y: 0, w: photo.width, h: photo.height }
+  let crop = image
+  const item = typeof detail === 'object' ? layers.find(layer => layer.id === detail.layerId) : undefined
+  if (item) {
+    const box = layerBounds(item)
+    const points = [point(box.x, box.y), point(box.x + box.w, box.y), point(box.x, box.y + box.h), point(box.x + box.w, box.y + box.h)]
+    const margin = photo.width * .045
+    const x = Math.max(0, Math.min(...points.map(p => p.x)) - margin)
+    const y = Math.max(0, Math.min(...points.map(p => p.y)) - margin)
+    const right = Math.min(photo.width, Math.max(...points.map(p => p.x)) + margin)
+    const bottom = Math.min(photo.height, Math.max(...points.map(p => p.y)) + margin)
+    if (right > x && bottom > y) crop = { x, y, w: right - x, h: bottom - y }
+  } else if (detail === 'collar') {
+    const neck = point(area.w / 2, -(measures.frontNeckGap ?? 0))
+    const w = photo.width * .5, h = photo.height * .27
+    crop = { x: Math.min(photo.width - w, Math.max(0, neck.x - w / 2)), y: Math.min(photo.height - h, Math.max(0, neck.y - h / 2)), w, h }
+  }
+  const frame = frameWithPaper(expandFrame(crop, aspect), controls.paper, controls.guides, guideCenter(layers, controls.selected, measures, view), point)
+  return <SvgFrame id={id} frame={frame} background={presentationBackground(draft)} label={`${labelFor(draft, view, detail)} · Foto própria`}>
+    <defs>
+      <clipPath id={`${id}-photo-area`}><rect transform={transform} width={area.w} height={area.h} /></clipPath>
+      <InkLighting id={`${id}-ink`} photo={photo.source} frame={frame} image={image} />
+    </defs>
+    <image href={photo.source} width={photo.width} height={photo.height} />
+    <g clipPath={`url(#${id}-photo-area)`}><ArtworkPaint layers={layers} transform={transform} inkFilter={`url(#${id}-ink)`} /></g>
+    <ArtworkEditor {...controls} layerItems={layers} view={view} draft={draft} transform={transform} />
+    {numbered && detail !== 'collar' && <ArtworkMarkers layers={layers} frame={frame} project={point} />}
+  </SvgFrame>
+}
+
 export function GarmentPreview(props: PreviewProps) {
+  const photo = referencePhotoFor(props.draft, props.view, props.modeled)
+  if (photo) return <ReferencePreview {...props} photo={photo} />
   if (isSleeve(props.view)) return <SideSleevePreview {...props} />
   return props.modeled ? <WornPreview {...props} /> : <StudioPreview {...props} />
 }

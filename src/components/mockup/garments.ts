@@ -104,9 +104,28 @@ export function isSleeve(view: View): view is 'left' | 'right' {
   return view === 'left' || view === 'right'
 }
 
-export interface Measurements { width: number; height: number; sleeve: number; sleeveWidth?: number; sleeveHeight?: number; sleeveHemGap?: number; frontNeckGap?: number; backNeckGap?: number }
+export interface SleeveMeasurements { width?: number; height?: number; hemGap?: number }
+
+export interface Measurements {
+  width: number; height: number; sleeve: number; sleeveWidth?: number; sleeveHeight?: number; sleeveHemGap?: number
+  sleeveBySide?: Partial<Record<'left' | 'right', SleeveMeasurements>>
+  frontNeckGap?: number; backNeckGap?: number
+}
+
+export function sleeveMeasurements(measurements: Measurements, side: 'left' | 'right'): SleeveMeasurements {
+  const sideMeasures = measurements.sleeveBySide?.[side]
+  return {
+    width: sideMeasures?.width ?? measurements.sleeveWidth,
+    height: sideMeasures?.height ?? measurements.sleeveHeight,
+    hemGap: sideMeasures?.hemGap ?? measurements.sleeveHemGap,
+  }
+}
+
 export function sizeFor(measurements: Measurements, view: View) {
-  if (isSleeve(view)) return { w: measurements.sleeveWidth ?? measurements.sleeve * 0.76, h: measurements.sleeveHeight ?? measurements.sleeve * 0.62 }
+  if (isSleeve(view)) {
+    const sleeve = sleeveMeasurements(measurements, view)
+    return { w: sleeve.width ?? measurements.sleeve * 0.76, h: sleeve.height ?? measurements.sleeve * 0.62 }
+  }
   return { w: measurements.width * 0.84, h: measurements.height * 0.83 }
 }
 

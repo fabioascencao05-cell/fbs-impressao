@@ -88,3 +88,11 @@
 
 .mockup-inline input[type=checkbox] { flex: none; width: 1rem; height: 1rem; }
 .mockup-inline:has(input[type=checkbox]) { font-size: .79rem; }
+
+.mockup-reference { border-top: 1px solid hsl(var(--border)); padding: .75rem; font-size: .8rem; }
+.mockup-reference summary { cursor: pointer; font-weight: 650; }
+.mockup-reference p { margin: .5rem 0; }
+.mockup-reference .mockup-inline { flex-wrap: wrap; }
+.mockup-reference-canvas { display: block; width: 100%; height: min(42vh, 440px); cursor: crosshair; margin: .5rem 0; }
+.mockup-stage:has(.mockup-reference[open]) { position: static; }
+.mockup-stage:has(.mockup-reference[open]) .mockup-stage-canvas { display: none; }

@@ -3,6 +3,7 @@ import { changeDpiBlob } from 'changedpi'
 import { dataUrl, layerBounds, layerPpi, type Transfer } from './artwork'
 import type { Draft } from './draft'
 import { MODEL_PROOF_SCALE, presentationBackground, prepareModelPhoto } from './presentation'
+import { referencePhotoFor } from './referencePhoto'
 import { GarmentPreview } from './GarmentPreview'
 import { sleevePhotoPath } from './physicalScene'
 import { prepareSleeves } from './sleeveAssets'
@@ -49,6 +50,7 @@ function filename(label: string) {
 async function embedPhotos(draft: Draft, proofs: ProofView[], modeled: boolean): Promise<PhotoAssets> {
   const urls = new Set<string>()
   for (const { view } of proofs) {
+    if (referencePhotoFor(draft, view, modeled)) continue
     if (isSleeve(view)) urls.add(sleevePhotoPath(draft))
     else if (modeled) urls.add(PHOTO_URL)
     else {
@@ -64,7 +66,7 @@ async function embedPhotos(draft: Draft, proofs: ProofView[], modeled: boolean):
     if (!response.ok || !blob.type.startsWith('image/')) throw new Error('A foto do mockup não carregou. Tente baixar novamente.')
     return [url, await dataUrl(blob)]
   }))
-  return { ...Object.fromEntries(entries), ...(proofs.some(proof => isSleeve(proof.view)) ? await prepareSleeves(draft) : {}) }
+  return { ...Object.fromEntries(entries), ...(proofs.some(proof => isSleeve(proof.view) && !referencePhotoFor(draft, proof.view, modeled)) ? await prepareSleeves(draft) : {}) }
 }
 
 async function renderPhoto(draft: Draft, proof: ProofView, modeled: boolean, assets: PhotoAssets, width: number, numbered = false, aspect?: number) {
@@ -363,7 +365,14 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   })
   ctx.fillStyle = '#516578'
   ctx.font = '36px sans-serif'
-  ctx.fillText(modeled && studioProduct(draft) === 'polo' ? 'Simulação com modelo · Base de polo genérica, modelagem feminina pendente' : 'Simulação de aplicação · Laterais ilustrativas · Calibração física da peça pendente', margin, height - 45)
+  const pictured = [...new Set([...main, ...filled].map(proof => proof.view))]
+  const own = pictured.filter(view => referencePhotoFor(draft, view, modeled))
+  const footer = own.length
+    ? `Fotos próprias: ${own.map(view => VIEWS[view]).join(', ')} · ${own.length === pictured.length ? 'Aplicação simulada sobre a peça' : 'Demais vistas ilustrativas'}`
+    : modeled && studioProduct(draft) === 'polo'
+      ? 'Simulação com modelo · Base de polo genérica, modelagem feminina pendente'
+      : 'Simulação de aplicação · Laterais ilustrativas · Calibração física da peça pendente'
+  ctx.fillText(footer, margin, height - 45, contentWidth)
   return { png: await canvasToBlob(canvas), width, height, audience }
 }
 
