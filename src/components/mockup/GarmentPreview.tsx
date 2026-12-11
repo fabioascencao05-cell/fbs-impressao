@@ -1,6 +1,7 @@
 import { useId } from 'react'
-import type { Draft } from './draft'
+import type { Draft, Layer } from './draft'
 import { layerBounds } from './artwork'
+import { expandFrame } from './proofLayout'
 import { ArtworkEditor, ArtworkMarkers, ArtworkPaint, type ArtworkControls } from './ArtworkPreview'
 import { GARMENTS, isSleeve, panelFor, PHOTO_HEIGHT, PHOTO_URL, PHOTO_WIDTH, sizeFor, VIEWS, type Rect, type View } from './garments'
 import { photoPaths, projectionTransform, STUDIO_HEIGHT, STUDIO_WIDTH, studioPhotoScene, type PhotoAssets, type PhotoDetail, type PrintProjection } from './studioPhotos'
@@ -12,14 +13,15 @@ interface PreviewProps extends ArtworkControls {
   assets?: PhotoAssets
   detail?: PhotoDetail
   numbered?: boolean
+  aspect?: number
 }
 
 function toneMatrix(hex: string) {
   // A neutral fabric photo retains the variation in its fibers, even in navy.
   const color = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
   const rows = color.map(channel => {
-    const slope = .17 + .4 * channel
-    const referenceLight = .98 - .16 * channel
+    const slope = .23 + .31 * channel
+    const referenceLight = .9 - .075 * channel
     return `${slope * .2126} ${slope * .7152} ${slope * .0722} 0 ${channel * .93 - slope * referenceLight}`
   })
   return rows.join(' ') + ' 0 0 0 1 0'
@@ -62,7 +64,7 @@ function SvgFrame({ id, frame, label, children }: { id: string; frame: Rect; lab
 }
 
 function labelFor(draft: Draft, view: View, detail?: PhotoDetail) {
-  const label = detail === 'chest' ? 'Detalhe do peito' : detail === 'collar' ? 'Detalhe da gola' : VIEWS[view]
+  const label = detail === 'chest' ? 'Detalhe do peito' : detail === 'collar' ? 'Detalhe da gola' : typeof detail === 'object' ? detail.label : VIEWS[view]
   return `${GARMENTS[draft.garment].label} · ${label}`
 }
 
@@ -74,11 +76,19 @@ function studioPoint(projection: PrintProjection, draft: Draft, x: number, y: nu
   return { x: projection.x + dx * Math.cos(angle) - dy * Math.sin(angle), y: projection.y + dx * Math.sin(angle) + dy * Math.cos(angle) }
 }
 
-function StudioPreview({ draft, view, assets, detail, numbered, ...controls }: PreviewProps) {
+function projectedLayers(draft: Draft, view: View, rear: boolean) {
+  const layers = draft.layers.filter(layer => layer.view === view)
+  if (!rear || !isSleeve(view)) return layers
+  const width = sizeFor(draft.sizes[draft.garment], view).w
+  // The same outside edge appears on opposite screen sides as the garment turns.
+  return layers.map((layer): Layer => ({ ...layer, x: width - layer.x, angle: -layer.angle }))
+}
+
+function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...controls }: PreviewProps) {
   const id = useId().replace(/[^\w-]/g, '')
   const { garment, layers } = draft
   const colors = draft.colors[garment]
-  const { panel, image, frame, active, other, face } = studioPhotoScene(draft, view, detail)
+  const { panel, image, frame, active, other, face } = studioPhotoScene(draft, view, detail, aspect)
   const paths = photoPaths(draft, view)
   const photo = assets?.[paths.photo] ?? paths.photo
   const trim = paths.trim ? assets?.[paths.trim] ?? paths.trim : undefined
@@ -125,7 +135,7 @@ function StudioPreview({ draft, view, assets, detail, numbered, ...controls }: P
       {trim && face === 'front' && <g clipPath={`url(#${id}-button-band)`}><image href={trim} width={STUDIO_WIDTH} height={STUDIO_HEIGHT} preserveAspectRatio="none" filter={`url(#${id}-buttons)`} /></g>}
     </g>
     <g mask={`url(#${id}-fabric)`}>
-      {[...other, active].map(projection => <g key={projection.view} clipPath={isSleeve(projection.view) ? `url(#${id}-ink-${(projection.view === 'left') === (face === 'back') ? 'left' : 'right'})` : undefined}><g clipPath={face === 'back' && isSleeve(projection.view) ? `url(#${id}-rear-visibility)` : undefined}><ArtworkPaint layers={layers.filter(layer => layer.view === projection.view)}
+      {[...other, active].map(projection => <g key={projection.view} clipPath={isSleeve(projection.view) ? `url(#${id}-ink-${(projection.view === 'left') === (face === 'back') ? 'left' : 'right'})` : undefined}><g clipPath={face === 'back' && isSleeve(projection.view) ? `url(#${id}-rear-visibility)` : undefined}><ArtworkPaint layers={projectedLayers(draft, projection.view, face === 'back')}
         transform={projectionTransform(projection, draft)} inkFilter={inkFilter} />
       </g></g>)}
     </g>
@@ -134,7 +144,7 @@ function StudioPreview({ draft, view, assets, detail, numbered, ...controls }: P
   </SvgFrame>
 }
 
-function WornPreview({ draft, view, assets, numbered, detail, ...controls }: PreviewProps) {
+function WornPreview({ draft, view, assets, numbered, detail, aspect, ...controls }: PreviewProps) {
   const id = useId().replace(/[^\w-]/g, '')
   const { garment, layers } = draft
   const profile = draft.sizes[garment]
@@ -144,7 +154,7 @@ function WornPreview({ draft, view, assets, numbered, detail, ...controls }: Pre
   const panel = panelFor(garment, face)
   const photo = assets?.[PHOTO_URL] ?? PHOTO_URL
   const image = { x: -GARMENTS[garment].column * PHOTO_WIDTH, y: front ? 0 : -PHOTO_HEIGHT, w: 1254, h: 1254 }
-  let frame = { x: 0, y: 0, w: 418, h: 620 }
+  let frame = aspect ? { x: 0, y: 9, w: 418, h: garment === 'baby' ? 490 : 554 } : { x: 0, y: 0, w: 418, h: 620 }
   const poloTrim = garment === 'polo' ? draft.colors.polo.trim ?? colors.collar : undefined
   const parts = [
     { path: panel.body, color: colors.body },
@@ -175,8 +185,8 @@ function WornPreview({ draft, view, assets, numbered, detail, ...controls }: Pre
     frame = { x: x - 26, y: y - 33, w: w + 52, h: h + 72 }
   } else if (detail === 'collar') {
     frame = { x: 116, y: 24, w: 186, h: 172 }
-  } else if (detail === 'chest') {
-    const bounds = layers.filter(layer => layer.view === 'front').map(layerBounds)
+  } else if (detail) {
+    const bounds = layers.filter(layer => layer.view === 'front' && (typeof detail !== 'object' || layer.id === detail.layerId)).map(layerBounds)
     if (bounds.length) {
       const x = Math.max(0, p.x + p.scale * Math.min(...bounds.map(box => box.x)) - 23)
       const y = Math.max(0, p.y + p.scale * Math.min(...bounds.map(box => box.y)) - 23)
@@ -185,6 +195,7 @@ function WornPreview({ draft, view, assets, numbered, detail, ...controls }: Pre
       if (right - x > 18 && bottom - y > 18) frame = { x, y, w: right - x, h: bottom - y }
     }
   }
+  frame = expandFrame(frame, aspect)
   const inkFilter = `url(#${id}-ink)`
   const layerItems = layers.filter(layer => layer.view === view)
   const transform = sleeve ? sleeveTransform(sleeve) : `translate(${p.x} ${p.y}) scale(${p.scale})`
@@ -216,7 +227,8 @@ function WornPreview({ draft, view, assets, numbered, detail, ...controls }: Pre
         <Tint id={`${id}-tone-${index}`} color={color} />
       </g>)}
     </defs>
-    <image href={photo} x={image.x} y={image.y} width={image.w} height={image.h} />
+    <clipPath id={`${id}-photo-cell`}><rect x="0" y="0" width={PHOTO_WIDTH} height={PHOTO_HEIGHT} /></clipPath>
+    <image href={photo} x={image.x} y={image.y} width={image.w} height={image.h} clipPath={`url(#${id}-photo-cell)`} />
     {parts.map(({ path }, index) => <g key={path} clipPath={`url(#${id}-part-${index})`}>
       <image href={photo} x={image.x} y={image.y} width={image.w} height={image.h} filter={`url(#${id}-tone-${index})`} />
     </g>)}
@@ -228,7 +240,7 @@ function WornPreview({ draft, view, assets, numbered, detail, ...controls }: Pre
     <clipPath id={`${id}-rear-sides`}><rect x="0" y="0" width="58" height="620" /><rect x="360" y="0" width="58" height="620" /></clipPath>
     {sleeves.map(part => <g key={part.view} clipPath={`url(#${id}-sleeve-${part.view})`}>
       <clipPath id={`${id}-sleeve-${part.view}`}><path d={part.mask} /></clipPath>
-      <g clipPath={front ? undefined : `url(#${id}-rear-sides)`}><ArtworkPaint layers={layers.filter(layer => layer.view === part.view)} transform={sleeveTransform(part)} inkFilter={inkFilter} /></g>
+      <g clipPath={front ? undefined : `url(#${id}-rear-sides)`}><ArtworkPaint layers={projectedLayers(draft, part.view, !front)} transform={sleeveTransform(part)} inkFilter={inkFilter} /></g>
     </g>)}
     <g clipPath={`url(#${id}-torso)`}>
       <clipPath id={`${id}-torso`}><path d={panel.body} /></clipPath>

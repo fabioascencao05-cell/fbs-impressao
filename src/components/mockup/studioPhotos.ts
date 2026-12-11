@@ -1,11 +1,12 @@
 import { layerBounds } from './artwork'
+import { expandFrame } from './proofLayout'
 import type { Draft } from './draft'
 import { chartSize, isSleeve, sizeFor, type Garment, type Rect, type View } from './garments'
 
 export const STUDIO_WIDTH = 450
 export const STUDIO_HEIGHT = 600
 export const STUDIO_PIXELS_PER_CM = 6
-export type PhotoDetail = 'chest' | 'collar'
+export type PhotoDetail = 'chest' | 'collar' | { layerId: string; label: string }
 type StudioProduct = Garment | 'polo-male'
 type TorsoView = 'front' | 'back'
 export type PhotoAssets = Record<string, string>
@@ -83,7 +84,7 @@ const PANELS: Record<StudioProduct, Record<TorsoView, StudioPanel>> = {
   },
 }
 
-function studioProduct(draft: Draft): StudioProduct {
+export function studioProduct(draft: Draft): StudioProduct {
   if (draft.garment !== 'polo') return draft.garment
   const fitted = draft.poloFit ? draft.poloFit === 'fitted' : chartSize('polo', draft.sizes.polo)?.startsWith('Feminina')
   return fitted ? 'polo' : 'polo-male'
@@ -103,7 +104,7 @@ export interface PrintProjection {
   angle: number
 }
 
-export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail) {
+export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail, aspect?: number) {
   const { garment, layers } = draft
   const face = isSleeve(view) ? 'front' : view
   const panels = PANELS[studioProduct(draft)]
@@ -127,20 +128,28 @@ export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail)
   const active = isSleeve(view) ? sleeves.find(sleeve => sleeve.view === view)! : body
   const other = [body, ...sleeves].filter(part => part !== active)
 
-  const margin = 20
+  const margin = aspect ? 4 : 20
   const rightOfBody = Math.max(...Object.values(panels).map(part => (STUDIO_WIDTH - part.body.x) / part.body.w)) * width
   const leftOfBody = Math.min(...Object.values(panels).map(part => -part.body.x / part.body.w)) * width
   const topOfBody = Math.min(...Object.values(panels).map(part => -part.body.y / part.body.h)) * height
   const bottomOfBody = Math.max(...Object.values(panels).map(part => (STUDIO_HEIGHT - part.body.y) / part.body.h)) * height
   let frame = { x: leftOfBody - margin, y: topOfBody - margin, w: rightOfBody - leftOfBody + margin * 2, h: bottomOfBody - topOfBody + margin * 2 }
+  if (aspect) {
+    // Shared bounds for the front and back of a given cut.
+    const top = topOfBody + height * (garment === 'polo' ? .008 : .055)
+    const bottom = bottomOfBody - height * (garment === 'polo' ? .008 : .048)
+    frame = { ...frame, y: top - height * .055, h: bottom - top + height * .11 }
+  }
   if (isSleeve(view)) {
     const leftSide = view === 'right'
     const printed = panel[leftSide ? 'left' : 'right'].print
-    frame = map({ x: leftSide ? 0 : printed.x - 32, y: Math.max(45, printed.y - 58), w: leftSide ? printed.x + printed.w + 32 : STUDIO_WIDTH - printed.x + 32, h: printed.h + 109 })
+    const zoom = aspect ? { x: printed.x - 22, y: printed.y - 39, w: printed.w + 44, h: printed.h + 93 } :
+      { x: leftSide ? 0 : printed.x - 32, y: Math.max(45, printed.y - 42), w: leftSide ? printed.x + printed.w + 32 : STUDIO_WIDTH - printed.x + 32, h: printed.h + 92 }
+    frame = map(zoom)
   } else if (detail === 'collar') {
     frame = { x: width * .16, y: -12, w: width * .68, h: height * .37 }
-  } else if (detail === 'chest') {
-    const bounds = layers.filter(layer => layer.view === 'front').map(layerBounds)
+  } else if (detail) {
+    const bounds = layers.filter(layer => layer.view === 'front' && (typeof detail !== 'object' || layer.id === detail.layerId)).map(layerBounds)
     const size = sizeFor(measurements, 'front')
     const left = body.x - size.w / 2 * body.scale
     const top = body.y - size.h / 2 * body.scale
@@ -149,12 +158,12 @@ export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail)
     const right = Math.max(...bounds.map(box => left + (box.x + box.w) * body.scale))
     const bottom = Math.max(...bounds.map(box => top + (box.y + box.h) * body.scale))
     if (bounds.length) {
-      const w = Math.max(right - x + 42, width * .41)
-      const h = Math.max(bottom - y + 38, width * .37)
+      const w = Math.max(right - x + 33, width * .39)
+      const h = Math.max(bottom - y + 31, width * .33)
       frame = { x: (x + right - w) / 2, y: (y + bottom - h) / 2, w, h }
     }
   }
-  return { panel, image, frame, active, other, face }
+  return { panel, image, frame: expandFrame(frame, aspect), active, other, face }
 }
 
 export function projectionTransform(projection: PrintProjection, draft: Draft) {

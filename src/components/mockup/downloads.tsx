@@ -4,7 +4,9 @@ import { dataUrl, layerBounds, type Transfer } from './artwork'
 import type { Draft } from './draft'
 import { GarmentPreview } from './GarmentPreview'
 import { chartSize, GARMENTS, isSleeve, PHOTO_URL, sizeFor, VIEW_KEYS, VIEWS, type View } from './garments'
-import { photoPaths, type PhotoAssets, type PhotoDetail } from './studioPhotos'
+import { photoPaths, studioProduct, type PhotoAssets, type PhotoDetail } from './studioPhotos'
+
+import { frontDetails, placementNotes, type ProofAudience } from './proofLayout'
 
 interface ProofView { view: View; detail?: PhotoDetail }
 const fmt = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
@@ -27,6 +29,7 @@ async function pngFromSvg(svg: string, width: number, height: number) {
 }
 
 function proofLabel({ view, detail }: ProofView) {
+  if (typeof detail === 'object') return detail.label
   if (detail === 'chest') return 'Detalhe do peito'
   if (detail === 'collar') return 'Detalhe da gola'
   return VIEWS[view]
@@ -59,9 +62,9 @@ async function embedPhotos(draft: Draft, proofs: ProofView[], modeled: boolean):
   return Object.fromEntries(entries)
 }
 
-async function renderPhoto(draft: Draft, proof: ProofView, modeled: boolean, assets: PhotoAssets, width: number, numbered = false) {
+async function renderPhoto(draft: Draft, proof: ProofView, modeled: boolean, assets: PhotoAssets, width: number, numbered = false, aspect?: number) {
   const { renderToStaticMarkup } = await import('react-dom/server')
-  const markup = renderToStaticMarkup(<GarmentPreview draft={draft} view={proof.view} modeled={modeled} detail={proof.detail} assets={assets} numbered={numbered} />)
+  const markup = renderToStaticMarkup(<GarmentPreview draft={draft} view={proof.view} modeled={modeled} detail={proof.detail} assets={assets} numbered={numbered} aspect={aspect} />)
   const viewport = markup.match(/viewBox="([^"]+)"/)?.[1].split(' ').map(Number)
   if (!viewport || !viewport.every(Number.isFinite) || viewport[2] <= 0 || viewport[3] <= 0) throw new Error('A área da foto é inválida.')
   const height = Math.round(width * viewport[3] / viewport[2])
@@ -82,7 +85,8 @@ function drawHeading(ctx: CanvasRenderingContext2D, draft: Draft, width: number)
 
 function labelLines(draft: Draft, proof: ProofView) {
   if (proof.detail === 'collar') return []
-  return draft.layers.filter(layer => layer.view === proof.view).map((layer, index) =>
+  const detail = proof.detail
+  return draft.layers.filter(layer => layer.view === proof.view && (typeof detail !== 'object' || layer.id === detail.layerId)).map((layer, index) =>
     `${index + 1}. ${layer.name}    ${fmt.format(layer.width)} × ${fmt.format(layer.width * layer.ratio)} cm`)
 }
 
@@ -140,8 +144,7 @@ export async function downloadApprovalView(draft: Draft, view: View, modeled: bo
 
 export async function downloadApprovalZip(draft: Draft, modeled: boolean) {
   const views: ProofView[] = VIEW_KEYS.map(view => ({ view }))
-  if (draft.layers.some(layer => layer.view === 'front')) views.push({ view: 'front', detail: 'chest' })
-  if (draft.garment === 'polo') views.push({ view: 'front', detail: 'collar' })
+  views.push(...detailProofs(draft).slice(2))
   const assets = await embedPhotos(draft, views, modeled)
   const { default: Zip } = await import('jszip')
   const zip = new Zip()
@@ -153,102 +156,210 @@ export async function downloadApprovalZip(draft: Draft, modeled: boolean) {
   downloadBlob(await zip.generateAsync({ type: 'blob' }), `${filename(jobTitle(draft))} - mockups com medidas.zip`)
 }
 
-export async function renderApproval(draft: Draft, modeled: boolean) {
-  const proofs: ProofView[] = VIEW_KEYS.map(view => ({ view }))
-  if (draft.layers.some(layer => layer.view === 'front')) proofs.push({ view: 'front', detail: 'chest' })
+function detailProofs(draft: Draft): ProofView[] {
+  const proofs: ProofView[] = [{ view: 'left' }, { view: 'right' }]
+  for (const { layer, label } of frontDetails(draft)) proofs.push({ view: 'front', detail: { layerId: layer.id, label } })
   if (draft.garment === 'polo') proofs.push({ view: 'front', detail: 'collar' })
-  const assets = await embedPhotos(draft, proofs, modeled)
+  return proofs
+}
+
+function drawPlacement(ctx: CanvasRenderingContext2D, draft: Draft, view: View, x: number, y: number, width: number) {
+  const profile = draft.sizes[draft.garment]
+  const size = sizeFor(profile, view)
+  const sleeve = isSleeve(view)
+  const scale = Math.min((width - 185) / size.w, 275 / size.h)
+  const w = size.w * scale
+  const h = size.h * scale
+  const left = x + (width - w - 72) / 2
+  const top = y + 90 + (275 - h) / 2
+  ctx.fillStyle = '#152439'
+  ctx.font = '700 42px sans-serif'
+  ctx.fillText(VIEWS[view], x + 28, y + 51, width - 56)
+  ctx.fillStyle = '#e8eef0'
+  ctx.strokeStyle = '#7c909a'
+  ctx.lineWidth = 3
+  ctx.beginPath()
+  if (sleeve) {
+    ctx.moveTo(left - 28, top + h + 14)
+    ctx.lineTo(left - 13, top - 12)
+    ctx.quadraticCurveTo(left + w * .5, top - 59, left + w + 24, top + 5)
+    ctx.lineTo(left + w + 18, top + h + 14)
+  } else {
+    ctx.moveTo(left - 18, top + h + 17)
+    ctx.lineTo(left - 18, top + h * .34)
+    ctx.lineTo(left - 61, top + h * .30)
+    ctx.lineTo(left - 47, top + h * .09)
+    ctx.lineTo(left + w * .31, top - 25)
+    ctx.quadraticCurveTo(left + w * .5, top + 20, left + w * .69, top - 25)
+    ctx.lineTo(left + w + 47, top + h * .09)
+    ctx.lineTo(left + w + 61, top + h * .30)
+    ctx.lineTo(left + w + 18, top + h * .34)
+    ctx.lineTo(left + w + 18, top + h + 17)
+  }
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  ctx.setLineDash([8, 6])
+  ctx.strokeRect(left, top, w, h)
+  ctx.beginPath()
+  ctx.moveTo(left + w / 2, top)
+  ctx.lineTo(left + w / 2, top + h)
+  ctx.stroke()
+  ctx.setLineDash([])
+  draft.layers.filter(layer => layer.view === view).forEach((layer, index) => {
+    const points = layerBounds(layer)
+    const px = left + points.x * scale
+    const py = top + points.y * scale
+    ctx.strokeStyle = '#07776b'
+    ctx.strokeRect(px, py, points.w * scale, points.h * scale)
+    if (index >= 5) return
+    const row = y + 110 + index * 50
+    const labelX = x + width - 100
+    ctx.beginPath()
+    ctx.moveTo(px + points.w * scale, py + points.h * scale / 2)
+    ctx.lineTo(labelX - 12, row - 9)
+    ctx.stroke()
+    ctx.fillStyle = '#07574e'
+    ctx.font = '700 27px sans-serif'
+    ctx.fillText(artCode(view, index), labelX, row)
+  })
+}
+
+const artCode = (view: View, index: number) => `${({ front: 'F', back: 'C', left: 'ME', right: 'MD' })[view]}${index + 1}`
+const colorNames: Record<string, string> = {
+  '#f7f7f7': 'Branco', '#ffffff': 'Branco', '#19191a': 'Preto', '#102343': 'Marinho', '#1a2b4a': 'Marinho',
+  '#10d4d5': 'Turquesa', '#eee4ce': 'Off-white', '#573727': 'Marrom',
+  '#214535': 'Verde escuro', '#e7b82a': 'Amarelo', '#ad263c': 'Vermelho',
+}
+
+export async function renderApproval(draft: Draft, modeled: boolean, audience: ProofAudience = 'client') {
+  const designer = audience === 'designer'
+  const main: ProofView[] = [{ view: 'front' }, { view: 'back' }]
+  const details = detailProofs(draft)
+  const assets = await embedPhotos(draft, [...main, ...details], modeled)
   const measurements = draft.sizes[draft.garment]
   const colors = draft.colors[draft.garment]
   const width = 4000
-  const margin = 100
-  const header = 285
-  const colorRow = 2220
-  const firstRow = 2490
-  const rows = VIEW_KEYS.flatMap(view => {
-    const items = draft.layers.filter(layer => layer.view === view)
-    return items.map((layer, index) => {
-      const bounds = layerBounds(layer)
-      const size = sizeFor(measurements, view)
-      const name = layer.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/\s+/g, ' ').trim()
-      const cuff = isSleeve(view) && measurements.sleeveHeight && measurements.sleeveHemGap !== undefined
-        ? measurements.sleeveHemGap + size.h - bounds.y - bounds.h : undefined
-      return {
-        key: `${({ front: 'F', back: 'C', left: 'ME', right: 'MD' })[view]}${index + 1}`,
-        title: `${VIEWS[view]} · ${name.length > 42 ? name.slice(0, 41) + '…' : name}`,
-        dimensions: `${fmt.format(layer.width)} × ${fmt.format(layer.width * layer.ratio)} cm`,
-        position: `Centro ${fmt.format(layer.x - size.w / 2)} cm do eixo · ${cuff === undefined ? fmt.format(layer.y) + ' cm do topo da área' : fmt.format(cuff) + ' cm da barra'} · ${fmt.format(layer.angle)}°`,
-      }
-    })
-  })
-  const height = Math.max(2900, firstRow + 82 * rows.length + 125)
+  const margin = 88
+  const contentWidth = width - margin * 2
+  const gap = 36
+  const photosEnd = 1688
+  const detailHeight = 590
+  const columns = details.length === 5 ? 3 : details.length
+  const detailRows = Math.ceil(details.length / columns)
+  const photoSectionEnd = photosEnd + detailHeight * detailRows
+  const diagramY = photoSectionEnd + 262
+  const measuresY = diagramY + (designer ? 520 : 0)
+  const rows = VIEW_KEYS.flatMap(view => draft.layers.filter(layer => layer.view === view).map((layer, index) => ({
+    code: artCode(view, index),
+    view,
+    title: layer.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/\s+/g, ' ').trim().slice(0, 55),
+    dimensions: `${fmt.format(layer.width)} × ${fmt.format(layer.width * layer.ratio)} cm`,
+    notes: placementNotes(draft, layer),
+    angle: fmt.format(layer.angle),
+  })))
+  const rowHeight = designer ? 147 : 81
+  const height = Math.max(2800, measuresY + Math.max(1, rows.length) * rowHeight + 145)
   if (height > 9000) throw new Error('Há artes demais nesta prancha. Divida o pedido em projetos menores.')
   const { canvas, ctx } = makeCanvas(width, height)
   ctx.fillStyle = '#fff'
   ctx.fillRect(0, 0, width, height)
-  ctx.fillStyle = '#182137'
-  ctx.fillRect(0, 0, width, 24)
-  ctx.font = '700 72px sans-serif'
-  ctx.fillText(jobTitle(draft), margin, 127, 3000)
-  ctx.font = '39px sans-serif'
-  const style = draft.garment === 'polo' ? (draft.poloFit === 'fitted' || (!draft.poloFit && chartSize('polo', measurements)?.startsWith('Feminina')) ? ' feminina' : ' masculina') : ''
-  ctx.fillText(`${GARMENTS[draft.garment].label}${style} · ${chartSize(draft.garment, measurements)?.replace(/^Feminina /, '') ?? 'Personalizado'} · ${draft.quantity} peça(s) · Peça aberta ${fmt.format(measurements.width)} × ${fmt.format(measurements.height)} cm`, margin, 201, 3500)
+  ctx.fillStyle = '#17364b'
+  ctx.fillRect(margin, 79, 96, 11)
+  ctx.font = '700 34px sans-serif'
+  ctx.fillText(designer ? 'FICHA DO DESIGNER' : 'APROVAÇÃO DO CLIENTE', margin + 130, 96)
+  ctx.font = '700 90px sans-serif'
+  ctx.fillText(jobTitle(draft), margin, 198, 3200)
+  ctx.font = '57px sans-serif'
+  const style = draft.garment === 'polo' ? (studioProduct(draft) === 'polo' ? ' feminina' : ' masculina') : ''
+  ctx.fillText(`${GARMENTS[draft.garment].label}${style} · ${chartSize(draft.garment, measurements)?.replace(/^Feminina /, '') ?? 'Personalizado'} · ${draft.quantity} peça(s) · Peça aberta ${fmt.format(measurements.width)} × ${fmt.format(measurements.height)} cm`, margin, 263, 3520)
   ctx.textAlign = 'right'
   ctx.font = '34px sans-serif'
-  ctx.fillText(`Rev. ${draft.revision ?? 1} · ${new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo' }).format(new Date(draft.updatedAt ?? Date.now()))}`, width - margin, 124)
+  ctx.fillText(`Rev. ${draft.revision ?? 1} · ${new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo' }).format(new Date(draft.updatedAt ?? Date.now()))}`, width - margin, 96)
   ctx.textAlign = 'left'
 
-  for (const [index, proof] of proofs.entries()) {
-    const main = index < 2
-    const columns = proofs.length - 2
-    const cardWidth = main ? 1870 : Math.floor((width - margin * 2 - (columns - 1) * 48) / columns)
-    const x = margin + (main ? index : index - 2) * (cardWidth + (main ? 60 : 48))
-    const y = main ? header : 1560
-    const bodyHeight = main ? 1135 : 505
-    const photo = await renderPhoto(draft, proof, modeled, assets, main ? 1600 : 1050)
+  const detailWidths = details.map((_, index) => {
+    const rowStart = Math.floor(index / columns) * columns
+    const count = Math.min(columns, details.length - rowStart)
+    const space = contentWidth - (count - 1) * gap
+    const inFirstRow = rowStart === 0
+    const sleeveShare = count === 2 ? .5 : count === 3 ? .23 : .2
+    if (!inFirstRow || count === 2) return Math.floor(space / count)
+    if (index < 2) return Math.floor(space * sleeveShare)
+    return Math.floor(space * (count === 4 ? index === 2 ? .34 : .26 : 1 - 2 * sleeveShare))
+  })
+  for (const [index, proof] of [...main, ...details].entries()) {
+    const primary = index < main.length
+    const detailIndex = index - main.length
+    const row = Math.floor(detailIndex / columns)
+    const w = primary ? (contentWidth - gap) / 2 : detailWidths[detailIndex]
+    const x = margin + (primary ? index * (w + gap)
+      : detailWidths.slice(row * columns, detailIndex).reduce((sum, value) => sum + value + gap, 0))
+    const y = primary ? 363 : photosEnd + row * detailHeight
+    const h = primary ? 1230 : 452
+    const photo = await renderPhoto(draft, proof, modeled, assets, w, false, w / h)
     const blank = isSleeve(proof.view) && !draft.layers.some(layer => layer.view === proof.view)
-    drawPanel(ctx, photo, proof, blank ? ['Sem estampa'] : [], x, y, cardWidth, bodyHeight, 45)
+    drawPanel(ctx, photo, proof, blank ? ['Sem estampa'] : [], x, y, w, h, 53)
   }
+
   const swatches: [string, string][] = [['Corpo', colors.body], ['Gola', colors.collar], ['Manga esq.', colors.left], ['Manga dir.', colors.right]]
   if (draft.garment === 'polo') {
     const polo = draft.colors.polo
     swatches.push(['Punhos', polo.cuffs ?? polo.trim ?? colors.collar], ['Frisos', polo.trim ?? colors.collar], ['Botões', polo.buttons ?? polo.trim ?? colors.collar])
   }
   for (const [index, [label, hex]] of swatches.entries()) {
-    const x = margin + index * 530
+    const x = margin + index * Math.floor(contentWidth / swatches.length)
+    const y = photoSectionEnd + 18
     ctx.fillStyle = hex
-    ctx.fillRect(x, colorRow - 38, 50, 50)
-    ctx.strokeStyle = '#bfc4cb'
-    ctx.strokeRect(x, colorRow - 38, 50, 50)
+    ctx.fillRect(x, y, 53, 53)
+    ctx.strokeStyle = '#9da7ad'
+    ctx.strokeRect(x, y, 53, 53)
     ctx.fillStyle = '#182137'
-    ctx.font = '700 34px sans-serif'
-    ctx.fillText(label, x + 67, colorRow - 7)
-    ctx.font = '31px sans-serif'
-    ctx.fillText(hex.toUpperCase(), x + 67, colorRow + 34)
+    ctx.font = '700 43px sans-serif'
+    ctx.fillText(label, x + 71, y + 19, 432)
+    ctx.font = '38px sans-serif'
+    ctx.fillText(colorNames[hex.toLowerCase()] ?? hex.toUpperCase(), x + 71, y + 66, 432)
+  }
+
+  if (designer) {
+    ctx.fillStyle = '#182137'
+    ctx.font = '700 48px sans-serif'
+    ctx.fillText('Posições na peça aberta', margin, diagramY - 95)
+    ctx.font = '34px sans-serif'
+    ctx.fillText('Vistas esquemáticas · Tracejado delimita a área útil do editor · Esquerda e direita de quem veste', margin, diagramY - 44)
+    VIEW_KEYS.forEach((view, index) => drawPlacement(ctx, draft, view, margin + index * 960, diagramY, 920))
   }
   ctx.fillStyle = '#182137'
-  ctx.font = '700 47px sans-serif'
-  ctx.fillText('Medidas das estampas', margin, 2360)
-  ctx.font = '33px sans-serif'
-  ctx.fillText('Esquerda e direita de quem veste · Posição a partir das referências do editor' + (measurements.sleeveWidth && measurements.sleeveHeight ? '' : ' · Área da manga estimada'), margin, 2415, width - margin * 2)
+  ctx.font = '700 48px sans-serif'
+  ctx.fillText('Medidas das estampas', margin, measuresY - 83)
+  ctx.font = '35px sans-serif'
+  ctx.fillText(designer ? 'Dimensão da arte visível · A matriz por vista inclui o espaçamento entre aplicações · Cotas pendentes exigem medição da peça' : 'Largura × altura · Esquerda e direita de quem veste', margin, measuresY - 34, contentWidth)
+  if (!rows.length) ctx.fillText('Sem estampa', margin, measuresY + 44)
   rows.forEach((row, index) => {
-    const y = firstRow + 82 * index
-    ctx.fillStyle = index % 2 ? '#fff' : '#f3f5f7'
-    ctx.fillRect(margin, y - 43, width - margin * 2, 78)
+    const y = measuresY + rowHeight * index
+    ctx.fillStyle = index % 2 ? '#fff' : '#f2f5f6'
+    ctx.fillRect(margin, y, contentWidth, rowHeight - 2)
     ctx.fillStyle = '#182137'
-    ctx.font = '700 36px sans-serif'
-    ctx.fillText(row.key, margin + 24, y + 5)
-    ctx.font = '36px sans-serif'
-    ctx.fillText(row.title, margin + 155, y + 5, 1340)
-    ctx.fillText(row.dimensions, 1770, y + 5)
-    ctx.fillText(row.position, 2470, y + 5, 1400)
+    ctx.font = `700 ${designer ? 42 : 54}px sans-serif`
+    ctx.fillText(`${designer ? row.code + '  ·  ' : ''}${VIEWS[row.view]}`, margin + 23, y + 55, 770)
+    ctx.font = `${designer ? 42 : 54}px sans-serif`
+    ctx.fillText(row.title, margin + 840, y + 55, 1900)
+    ctx.fillText(row.dimensions, margin + 2930, y + 55)
+    if (designer) {
+      ctx.font = '36px sans-serif'
+      ctx.fillText(`${row.notes[0]} · ${row.notes[1]}`, margin + 23, y + 94, contentWidth - 46)
+      ctx.fillText(`Matriz DTF: ${VIEWS[row.view]} · Rotação ${row.angle}° · ${draft.quantity} peça(s)`, margin + 23, y + 134, contentWidth - 46)
+    }
   })
-  return { png: await canvasToBlob(canvas), width, height }
+  ctx.fillStyle = '#516578'
+  ctx.font = '36px sans-serif'
+  ctx.fillText(modeled && studioProduct(draft) === 'polo' ? 'Simulação com modelo · Base de polo genérica, modelagem feminina pendente' : 'Simulação de aplicação · Cor e caimento sujeitos à referência da peça', margin, height - 45)
+  return { png: await canvasToBlob(canvas), width, height, audience }
 }
 
-export async function downloadApproval(draft: Draft, modeled: boolean, pdf: boolean, proof?: Awaited<ReturnType<typeof renderApproval>>) {
-  const { png, width, height } = proof ?? await renderApproval(draft, modeled)
-  await saveProofPng(png, width, height, filename(`${jobTitle(draft)} - mockup completo`), pdf)
+export async function downloadApproval(draft: Draft, modeled: boolean, pdf: boolean, proof?: Awaited<ReturnType<typeof renderApproval>>, audience: ProofAudience = 'client') {
+  const { png, width, height, audience: format } = proof ?? await renderApproval(draft, modeled, audience)
+  await saveProofPng(png, width, height, filename(`${jobTitle(draft)} - ${format === 'designer' ? 'ficha do designer' : 'mockup completo'}`), pdf)
 }
 
 async function printPng(transfer: Transfer, ppi: number) {

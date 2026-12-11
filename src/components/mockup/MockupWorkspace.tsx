@@ -10,6 +10,7 @@ import { ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, o
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, VIEW_KEYS, VIEWS, type Garment, type View } from './garments'
 import type { renderApproval } from './downloads'
+import type { ProofAudience } from './proofLayout'
 import { GarmentPreview } from './GarmentPreview'
 import './mockup.css'
 
@@ -29,27 +30,28 @@ type Format = typeof ART_FORMATS[number][0]
 const DEFAULT_INK = '#202025'
 const fmt = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
 
-function NumberField({ title, value, onChange, min = 0.1, max = 150, integer = false }: {
-  title: string; value: number; onChange: (value: number) => void; min?: number; max?: number; integer?: boolean
+function NumberField({ title, value, onChange, min = 0.1, max = 150, integer = false, optional = false }: {
+  title: string; value: number | undefined; optional?: boolean; onChange: (value: number) => void; min?: number; max?: number; integer?: boolean
 }) {
   const [entry, setEntry] = useState<string | null>(null)
   const [invalid, setInvalid] = useState(false)
   const detailId = useId()
-  const formatted = String(Math.round(value * 100) / 100)
+  const formatted = value === undefined ? '' : String(Math.round(value * 100) / 100)
   return <label className="mockup-field">
     <span>{title}</span>
-    <Input type="text" inputMode={integer ? 'numeric' : 'decimal'} aria-label={title} aria-invalid={invalid} aria-describedby={invalid ? detailId : undefined} value={entry ?? formatted}
+    <Input type="text" inputMode={integer ? 'numeric' : 'decimal'} aria-label={title} aria-invalid={invalid} aria-describedby={invalid ? detailId : undefined} value={entry ?? formatted} placeholder={optional ? 'A medir' : undefined}
       onChange={event => { setInvalid(false); setEntry(event.target.value) }}
       onBlur={() => {
         if (entry === null) return
         const normalized = entry.trim().replace(',', '.')
         const parsed = Number(normalized)
+        if (!normalized && value === undefined) { setEntry(null); return }
         if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)
           || parsed < min || parsed > max || (integer && !Number.isInteger(parsed))) {
           setInvalid(true)
           return
         }
-        if (parsed !== Number(formatted)) onChange(parsed)
+        if (value === undefined || parsed !== Number(formatted)) onChange(parsed)
         setEntry(null)
       }}
       onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
@@ -74,6 +76,8 @@ export default function MockupWorkspace() {
   const navigate = useNavigate()
   const addImages = useGangSheetStore(state => state.addImages)
   const [draft, setDraft] = useState(newDraft)
+  const transferGroup = `${draft.id}:${draft.garment}`
+  const hasQueuedTransfer = useGangSheetStore(state => state.images.some(item => item.transferGroup === transferGroup))
   const [loaded, setLoaded] = useState(false)
   const [storageFailed, setStorageFailed] = useState(false)
   const [view, setView] = useState<View>('front')
@@ -89,6 +93,7 @@ export default function MockupWorkspace() {
   const [ppi, setPpi] = useState(300)
   const [scaleWithSize, setScaleWithSize] = useState(false)
   const [format, setFormat] = useState<Format>('approval-png')
+  const [audience, setAudience] = useState<ProofAudience>('client')
   const approvalDialog = useRef<HTMLDialogElement>(null)
   const [approval, setApproval] = useState<{ url: string; proof: Awaited<ReturnType<typeof renderApproval>> }>()
   useEffect(() => {
@@ -411,7 +416,7 @@ export default function MockupWorkspace() {
       const pdf = format.endsWith('pdf')
       if (format === 'approval-zip') await downloadApprovalZip(draft, modeled)
       else if (format.startsWith('approval-view')) await downloadApprovalView(draft, view, modeled, pdf)
-      else if (format.startsWith('approval')) await downloadApproval(draft, modeled, pdf)
+      else if (format.startsWith('approval')) await downloadApproval(draft, modeled, pdf, undefined, audience)
       else if (format === 'print-zip') {
         const transfers = VIEW_KEYS.filter(face => draft.layers.some(layer => layer.view === face)).map(transferFor)
         await downloadPrintZip(transfers, ppi, draft.title || GARMENTS[draft.garment].label)
@@ -423,7 +428,6 @@ export default function MockupWorkspace() {
     void action('Preparando a fila…', async () => {
       assertValidMeasurements()
       const parts = VIEW_KEYS.filter(face => draft.layers.some(layer => layer.view === face)).map(transferFor)
-      const transferGroup = `${draft.id}:${draft.garment}`
       const prepared = await Promise.all(parts.map(async part => {
         const hash = await crypto.subtle.digest('SHA-256', await part.file.arrayBuffer())
         return {
@@ -432,9 +436,9 @@ export default function MockupWorkspace() {
           transferFingerprint: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join(''),
         }
       }))
-      const { added } = await addImages([], prepared)
+      const { added } = await addImages([], prepared, transferGroup)
       if (added !== parts.length) throw new Error('O lote não entrou na fila. Confira as artes e as medidas antes de tentar novamente.')
-      toast({ title: 'Artes na fila', description: `${added * draft.quantity} estampas em ${added} vista(s). Confira a fila e otimize o encaixe.` })
+      toast({ title: 'Artes na fila', description: added ? `${added * draft.quantity} estampas em ${added} vista(s). Confira a fila e otimize o encaixe.` : 'As estampas deste mockup saíram da fila.' })
       navigate('/montar')
     })
   }
@@ -446,8 +450,8 @@ export default function MockupWorkspace() {
         <div><h1>Mockup de Camiseta</h1><p>{!loaded ? 'Carregando rascunho…' : storageFailed ? 'Rascunho indisponível neste navegador' : 'Rascunho neste navegador'}</p></div>
         <div className="mockup-heading-actions">
           <Button size="sm" variant="outline" disabled={disabled} onClick={() => { commit(newDraft()); setView('front'); clearTextSelection(); setBatch([]); setImportErrors([]) }}>Novo mockup</Button>
-          <Button size="sm" disabled={disabled || pendingText || !!batch.length || !draft.layers.length || !!warnings.length} onClick={sendToSheet}>
-            Enviar para Montar Folha <ArrowRight className="ml-2 h-4 w-4" />
+          <Button size="sm" disabled={disabled || pendingText || !!batch.length || (!draft.layers.length && !hasQueuedTransfer) || !!warnings.length} onClick={sendToSheet}>
+            {!draft.layers.length && hasQueuedTransfer ? 'Retirar artes do projeto da folha' : 'Enviar para Montar Folha'} <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </div>
       </div>
@@ -494,7 +498,14 @@ export default function MockupWorkspace() {
                 <NumberField title="Área útil da manga — largura (cm)" min={1} max={45} value={sizeFor(measurements, 'left').w} onChange={sleeveWidth => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeveWidth } } })} />
                 <NumberField title="Área útil da manga — altura (cm)" min={1} max={45} value={sizeFor(measurements, 'left').h} onChange={sleeveHeight => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeveHeight } } })} />
               </div>
-              <NumberField title="Margem da área até a barra da manga (cm)" min={0} max={20} value={measurements.sleeveHemGap ?? 0} onChange={sleeveHemGap => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeveHemGap } } })} />
+              <NumberField title="Margem da área até a barra da manga (cm)" min={0} max={20} value={measurements.sleeveHemGap} optional onChange={sleeveHemGap => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeveHemGap } } })} />
+              {(['front', 'back'] as const).map(face => {
+                const key = face === 'front' ? 'frontNeckGap' : 'backNeckGap'
+                return <NumberField key={key} title={`${VIEWS[face]} — da borda inferior da gola à linha superior da guia (cm)`}
+                  min={-20} max={40} value={measurements[key]} optional
+                  onChange={value => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, [key]: value } } })} />
+              })}
+              <p>Cotas da gola pendentes até registrar a distância até o topo da guia. Use valor negativo se o topo da guia estiver acima da gola.</p>
               <p>Use a peça aberta. {measurements.sleeveWidth && measurements.sleeveHeight ? 'Área útil informada para as mangas.' : 'A área útil das mangas é estimada até você informar largura e altura medidas.'}</p>
             </details>
           </Card>
@@ -583,6 +594,8 @@ export default function MockupWorkspace() {
             {busy && <div className="mockup-loading" role="status">{busy}</div>}
           </div>
           <footer className="mockup-stage-footer">
+            {modeled && draft.garment === 'polo' && (draft.poloFit === 'fitted' || chartSize('polo', measurements)?.startsWith('Feminina')) &&
+              <span>Foto com modelo genérica para polo. O corte feminino está em Estúdio.</span>}
             <span>Área de aplicação {fmt(dimensions.w)} × {fmt(dimensions.h)} cm</span>
             <label><input type="checkbox" checked={guides} onChange={event => setGuides(event.target.checked)} /> Guias</label>
           </footer>
@@ -636,15 +649,18 @@ export default function MockupWorkspace() {
           </Card>}
 
           <Card title="Exportar">
+            <label className="mockup-field"><span>Apresentação</span><select aria-label="Apresentação" value={audience} onChange={event => setAudience(event.target.value as ProofAudience)}>
+              <option value="client">Aprovação do cliente</option><option value="designer">Ficha do designer</option>
+            </select></label>
             <Button className="w-full gap-2" disabled={pendingText || !!batch.length} onClick={() => void action('Gerando PNG…', async () => {
               assertValidMeasurements()
               const { downloadApproval } = await import('./downloads')
-              await downloadApproval(draft, modeled, false)
-            })}><ArrowDownToLine size={16} /> Baixar mockup completo — PNG</Button>
+              await downloadApproval(draft, modeled, false, undefined, audience)
+            })}><ArrowDownToLine size={16} /> {audience === 'client' ? 'Baixar mockup completo — PNG' : 'Baixar ficha do designer — PNG'}</Button>
             <Button variant="outline" className="w-full" disabled={pendingText || !!batch.length} onClick={() => void action('Preparando prévia…', async () => {
               assertValidMeasurements()
               const { renderApproval } = await import('./downloads')
-              const proof = await renderApproval(draft, modeled)
+              const proof = await renderApproval(draft, modeled, audience)
               setApproval({ proof, url: URL.createObjectURL(proof.png) })
             })}>Prévia da prancha completa</Button>
             <label className="mockup-field"><span>Outros formatos</span><select aria-label="Outros formatos" value={format} onChange={event => setFormat(event.target.value as Format)}>

@@ -104,7 +104,7 @@ export function isSleeve(view: View): view is 'left' | 'right' {
   return view === 'left' || view === 'right'
 }
 
-export interface Measurements { width: number; height: number; sleeve: number; sleeveWidth?: number; sleeveHeight?: number; sleeveHemGap?: number }
+export interface Measurements { width: number; height: number; sleeve: number; sleeveWidth?: number; sleeveHeight?: number; sleeveHemGap?: number; frontNeckGap?: number; backNeckGap?: number }
 export function sizeFor(measurements: Measurements, view: View) {
   if (isSleeve(view)) return { w: measurements.sleeveWidth ?? measurements.sleeve * 0.76, h: measurements.sleeveHeight ?? measurements.sleeve * 0.62 }
   return { w: measurements.width * 0.84, h: measurements.height * 0.83 }
