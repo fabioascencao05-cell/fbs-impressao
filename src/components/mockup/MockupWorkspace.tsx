@@ -13,6 +13,7 @@ import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, i
 import type { renderApproval } from './downloads'
 import type { ProofAudience } from './proofLayout'
 import { GarmentPreview } from './GarmentPreview'
+import { DEFAULT_BACKGROUND, presentationBackground } from './presentation'
 import './mockup.css'
 
 const COLOR_LABELS = { all: 'Peça inteira', body: 'Corpo', collar: 'Gola', left: 'Manga esquerda', right: 'Manga direita', trim: 'Frisos', cuffs: 'Punhos', buttons: 'Botões' } as const
@@ -607,6 +608,13 @@ export default function MockupWorkspace() {
             onDrop={event => { event.preventDefault(); setDraggingOver(false); addImagesToBatch(Array.from(event.dataTransfer.files)) }}>
             <GarmentPreview draft={draft} view={view} modeled={modeled} selected={activeId} guides={guides} paper={paper} onPointerDown={startDrag} />
             {busy && <div className="mockup-loading" role="status">{busy}</div>}
+          </div>
+          <div className="mockup-paper-controls" aria-label="Fundo da apresentação">
+            <label>Fundo das fotos <select aria-label="Fundo das fotos" value={[DEFAULT_BACKGROUND, '#ffffff', 'transparent'].includes(presentationBackground(draft)) ? presentationBackground(draft) : 'custom'} onChange={event => commit({ ...draft, presentationBackground: event.target.value === 'custom' ? '#e8dfd2' : event.target.value })}>
+              <option value={DEFAULT_BACKGROUND}>Cinza</option><option value="#ffffff">Branco</option><option value="transparent">Transparente</option><option value="custom">Personalizado</option>
+            </select></label>
+            <label>Cor personalizada <input type="color" aria-label="Cor personalizada do fundo" value={presentationBackground(draft) === 'transparent' ? DEFAULT_BACKGROUND : presentationBackground(draft)} onChange={event => commit({ ...draft, presentationBackground: event.target.value })} /></label>
+            <small>A cor é aplicada à prévia e às exportações. Transparência no PNG; o papel do PDF permanece branco.</small>
           </div>
           <div className="mockup-paper-controls">
             <label>Guia de tamanho <select aria-label="Guia de tamanho" value={paper.format} onChange={event => commit({ ...draft, paperGuide: { ...paper, format: event.target.value as 'A4' | 'A3' } })}><option value="A4">A4 · 21 × 29,7 cm</option><option value="A3">A3 · 29,7 × 42 cm</option></select></label>

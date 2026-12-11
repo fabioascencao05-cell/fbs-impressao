@@ -32,6 +32,7 @@ export interface Draft {
   updatedAt?: number
   garment: Garment
   modeled?: boolean
+  presentationBackground?: string
   paperGuide?: PaperGuide
   poloFit?: 'regular' | 'fitted'
   sizes: Record<Garment, Measurements>

@@ -2,6 +2,7 @@ import { canvasToBlob, downloadBlob, loadImageFromBlob } from '@/lib/imageTools/
 import { changeDpiBlob } from 'changedpi'
 import { dataUrl, layerBounds, layerPpi, type Transfer } from './artwork'
 import type { Draft } from './draft'
+import { MODEL_PROOF_SCALE, presentationBackground, prepareModelPhoto } from './presentation'
 import { GarmentPreview } from './GarmentPreview'
 import { sleevePhotoPath } from './physicalScene'
 import { prepareSleeves } from './sleeveAssets'
@@ -57,6 +58,7 @@ async function embedPhotos(draft: Draft, proofs: ProofView[], modeled: boolean):
     }
   }
   const entries = await Promise.all([...urls].map(async url => {
+    if (url === PHOTO_URL) return [url, await prepareModelPhoto(url)]
     const response = await fetch(url)
     const blob = await response.blob()
     if (!response.ok || !blob.type.startsWith('image/')) throw new Error('A foto do mockup não carregou. Tente baixar novamente.')
@@ -94,16 +96,18 @@ function labelLines(draft: Draft, proof: ProofView) {
 }
 
 function drawPanel(ctx: CanvasRenderingContext2D, photo: HTMLImageElement, proof: ProofView, lines: string[],
-  x: number, y: number, width: number, height: number, labelSize = 34) {
+  x: number, y: number, width: number, height: number, labelSize = 34, background = '#f2f3f6', visualScale = 1) {
   ctx.fillStyle = '#182137'
   ctx.font = `700 ${labelSize}px sans-serif`
   ctx.fillText(proofLabel(proof), x, y, width)
   const photoY = y + 30
-  const scale = Math.min(width / photo.naturalWidth, height / photo.naturalHeight)
+  const scale = Math.min(width / photo.naturalWidth, height / photo.naturalHeight) * visualScale
   const photoWidth = photo.naturalWidth * scale
   const photoHeight = photo.naturalHeight * scale
-  ctx.fillStyle = '#f2f3f6'
-  ctx.fillRect(x, photoY, width, height)
+  if (background !== 'transparent') {
+    ctx.fillStyle = background
+    ctx.fillRect(x, photoY, width, height)
+  }
   ctx.drawImage(photo, x + (width - photoWidth) / 2, photoY + (height - photoHeight) / 2, photoWidth, photoHeight)
   ctx.font = '28px sans-serif'
   ctx.fillStyle = '#20273b'
@@ -117,10 +121,12 @@ async function proofCard(draft: Draft, proof: ProofView, modeled: boolean, asset
   const bodyHeight = Math.round(Math.min(1770, bodyWidth * photo.naturalHeight / photo.naturalWidth))
   const lines = labelLines(draft, proof)
   const { canvas, ctx } = makeCanvas(width, 320 + bodyHeight + lines.length * 40)
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  if (presentationBackground(draft) !== 'transparent') {
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
   drawHeading(ctx, draft, width)
-  drawPanel(ctx, photo, proof, lines, 72, 243, bodyWidth, bodyHeight)
+  drawPanel(ctx, photo, proof, lines, 72, 243, bodyWidth, bodyHeight, 34, presentationBackground(draft), modeled && !isSleeve(proof.view) && !proof.detail ? MODEL_PROOF_SCALE : 1)
   return { png: await canvasToBlob(canvas), width: canvas.width, height: canvas.height }
 }
 
@@ -264,8 +270,10 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   const height = Math.max(3000, measuresY + Math.max(1, rows.length) * rowHeight + 115)
   if (height > 9000) throw new Error('Há artes demais nesta prancha. Divida o pedido em projetos menores.')
   const { canvas, ctx } = makeCanvas(width, height)
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, width, height)
+  if (presentationBackground(draft) !== 'transparent') {
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, width, height)
+  }
   ctx.fillStyle = '#17364b'
   ctx.fillRect(margin, 79, 96, 11)
   ctx.font = '700 34px sans-serif'
@@ -286,10 +294,10 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   const mainWidth = (contentWidth - railWidth - gap * 2) / 2
   for (const [index, proof] of main.entries()) {
     const photo = await renderPhoto(draft, proof, modeled, assets, mainWidth, false, mainWidth / photoHeight)
-    drawPanel(ctx, photo, proof, [], margin + index * (mainWidth + gap), photoTop, mainWidth, photoHeight, 46)
+    drawPanel(ctx, photo, proof, [], margin + index * (mainWidth + gap), photoTop, mainWidth, photoHeight, 46, presentationBackground(draft), modeled ? MODEL_PROOF_SCALE : 1)
   }
   const filled = details.filter(proof => !isSleeve(proof.view) || draft.layers.some(layer => layer.view === proof.view))
-  filled.sort((a, b) => (a.detail && a.detail !== 'collar' ? 0 : isSleeve(a.view) ? 1 : 2) - (b.detail && b.detail !== 'collar' ? 0 : isSleeve(b.view) ? 1 : 2))
+  filled.sort((a, b) => (isSleeve(a.view) ? 0 : a.detail && a.detail !== 'collar' ? 1 : 2) - (isSleeve(b.view) ? 0 : b.detail && b.detail !== 'collar' ? 1 : 2))
   const empty = details.filter(proof => isSleeve(proof.view) && !draft.layers.some(layer => layer.view === proof.view))
   const railX = margin + 2 * (mainWidth + gap)
   const emptyHeight = empty.length * 68
@@ -297,7 +305,7 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   for (const [index, proof] of filled.entries()) {
     const h = tileHeight - 30
     const photo = await renderPhoto(draft, proof, modeled, assets, railWidth, false, railWidth / h)
-    drawPanel(ctx, photo, proof, [], railX, photoTop + index * (tileHeight + 24), railWidth, h, 40)
+    drawPanel(ctx, photo, proof, [], railX, photoTop + index * (tileHeight + 24), railWidth, h, 40, presentationBackground(draft))
   }
   ctx.fillStyle = '#516578'
   ctx.font = '36px sans-serif'

@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react'
+import { presentationBackground, prepareModelPhoto } from './presentation'
 import { sleeveColorAssets, sleeveColors, sleeveToneKey } from './sleeveAssets'
 import type { Draft, Layer } from './draft'
 import { layerBounds } from './artwork'
@@ -49,7 +50,7 @@ function SideSleevePreview({ draft, view, assets, aspect, numbered, ...controls 
   const cuff = 'M110 848Q420 777 700 858L686 964Q425 917 125 969Z'
   const mirrored = side === 'right' ? 'translate(1000 0) scale(-1 1)' : undefined
   const layers = draft.layers.filter(layer => layer.view === view)
-  return <SvgFrame id={id} frame={frame} label={`${VIEWS[view]} · vista lateral externa`}>
+  return <SvgFrame id={id} frame={frame} background={presentationBackground(draft)} label={`${VIEWS[view]} · vista lateral externa`}>
     <defs>
       <clipPath id={`${id}-sleeve-mask`}><path d={sleeveMask} /></clipPath>
       <clipPath id={`${id}-cuff-mask`}><path d={cuff} /></clipPath>
@@ -106,14 +107,14 @@ function InkLighting({ id, photo, frame, image }: { id: string; photo: string; f
   </filter>
 }
 
-function SvgFrame({ id, frame, label, children }: { id: string; frame: Rect; label: string; children: React.ReactNode }) {
+function SvgFrame({ id, frame, label, background, children }: { id: string; frame: Rect; label: string; background: string; children: React.ReactNode }) {
   return <svg xmlns="http://www.w3.org/2000/svg" viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`}
     role="img" aria-label={label} className="fbs-garment-preview">
     <defs>
       <clipPath id={`${id}-viewport`}><rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} /></clipPath>
     </defs>
     <g clipPath={`url(#${id}-viewport)`}>
-      <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} fill="#f2f3f6" />
+      <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} fill={background === 'transparent' ? 'none' : background} />
       {children}
     </g>
   </svg>
@@ -144,7 +145,7 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
   const id = useId().replace(/[^\w-]/g, '')
   const { garment, layers } = draft
   const colors = draft.colors[garment]
-  const { panel, image, frame: photoFrame, active, other, face } = studioPhotoScene(draft, view, detail, aspect)
+  const { panel, image, frame: photoFrame, active, face } = studioPhotoScene(draft, view, detail, aspect)
   const frame = frameWithPaper(photoFrame, controls.paper, controls.guides, guideCenter(layers, controls.selected, draft.sizes[garment], view), (x, y) => studioPoint(active, draft, x, y))
   const paths = photoPaths(draft, view)
   const photo = assets?.[paths.photo] ?? paths.photo
@@ -160,7 +161,7 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
   const transform = projectionTransform(active, draft)
   const inkFilter = `url(#${id}-ink)`
 
-  return <SvgFrame id={id} frame={frame} label={labelFor(draft, view, detail)}>
+  return <SvgFrame id={id} frame={frame} background={presentationBackground(draft)} label={labelFor(draft, view, detail)}>
     <defs>
       <Tint id={`${id}-body`} color={colors.body} />
       {parts.map(({ path, color }, index) => <g key={path}>
@@ -192,7 +193,7 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
       {trim && face === 'front' && <g clipPath={`url(#${id}-button-band)`}><image href={trim} width={STUDIO_WIDTH} height={STUDIO_HEIGHT} preserveAspectRatio="none" filter={`url(#${id}-buttons)`} /></g>}
     </g>
     <g mask={`url(#${id}-fabric)`}>
-      {[...other, active].map(projection => <g key={projection.view} clipPath={isSleeve(projection.view) ? `url(#${id}-ink-${(projection.view === 'left') === (face === 'back') ? 'left' : 'right'})` : undefined}><g clipPath={face === 'back' && isSleeve(projection.view) ? `url(#${id}-rear-visibility)` : undefined}><ArtworkPaint layers={projectedLayers(draft, projection.view, face === 'back')}
+      {[active].map(projection => <g key={projection.view} clipPath={isSleeve(projection.view) ? `url(#${id}-ink-${(projection.view === 'left') === (face === 'back') ? 'left' : 'right'})` : undefined}><g clipPath={face === 'back' && isSleeve(projection.view) ? `url(#${id}-rear-visibility)` : undefined}><ArtworkPaint layers={projectedLayers(draft, projection.view, face === 'back')}
         transform={projectionTransform(projection, draft)} inkFilter={inkFilter} />
       </g></g>)}
     </g>
@@ -209,7 +210,15 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   const face = view === 'back' ? 'back' : 'front'
   const front = face === 'front'
   const panel = panelFor(garment, face)
-  const photo = assets?.[PHOTO_URL] ?? PHOTO_URL
+  const [cutout, setCutout] = useState<string>()
+  const [backgroundError, setBackgroundError] = useState(false)
+  useEffect(() => {
+    if (assets) return
+    let alive = true
+    prepareModelPhoto(PHOTO_URL).then(url => { if (alive) { setCutout(url); setBackgroundError(false) } }, () => { if (alive) setBackgroundError(true) })
+    return () => { alive = false }
+  }, [assets])
+  const photo = assets?.[PHOTO_URL] ?? cutout ?? PHOTO_URL
   const image = { x: -GARMENTS[garment].column * PHOTO_WIDTH, y: front ? 0 : -PHOTO_HEIGHT, w: 1254, h: 1254 }
   let frame = aspect ? { x: 12, y: 32, w: 394, h: garment === 'baby' ? 463 : 502 } : { x: 0, y: 24, w: 418, h: garment === 'baby' ? 490 : 530 }
   const poloTrim = garment === 'polo' ? draft.colors.polo.trim ?? colors.collar : undefined
@@ -260,7 +269,7 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   const transform = sleeve ? sleeveTransform(sleeve) : torso.transform
   const torsoTransform = torso.transform
 
-  return <SvgFrame id={id} frame={frame} label={labelFor(draft, view, detail)}>
+  return <SvgFrame id={id} frame={frame} background={presentationBackground(draft)} label={labelFor(draft, view, detail)}>
     <defs>
       {poloTrim && <>
         <Tint id={`${id}-polo-trim`} color={poloTrim} />
@@ -295,11 +304,8 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
         <image key={part} href={photo} x={image.x} y={image.y} width={image.w} height={image.h}
           mask={`url(#${id}-polo-${part}-mask)`} filter={`url(#${id}-polo-${part})`} />)}
     </g>}
-    <clipPath id={`${id}-rear-sides`}><rect x="0" y="0" width="58" height="620" /><rect x="360" y="0" width="58" height="620" /></clipPath>
-    {sleeves.map(part => <g key={part.view} clipPath={`url(#${id}-sleeve-${part.view})`}>
-      <clipPath id={`${id}-sleeve-${part.view}`}><path d={part.mask} /></clipPath>
-      <g clipPath={front ? undefined : `url(#${id}-rear-sides)`}><ArtworkPaint layers={projectedLayers(draft, part.view, !front)} transform={sleeveTransform(part)} inkFilter={inkFilter} /></g>
-    </g>)}
+    {/* Outer-sleeve artwork is shown only in its dedicated lateral photograph. */}
+    {backgroundError && <text x="12" y="45" fontSize="10" fill="#b42318">Fundo do modelo indisponível. Reabra esta vista.</text>}
     <g clipPath={`url(#${id}-torso)`}>
       <clipPath id={`${id}-torso`}><path d={panel.body} /></clipPath>
       <ArtworkPaint layers={layers.filter(layer => layer.view === face)} transform={torsoTransform} inkFilter={inkFilter} />
