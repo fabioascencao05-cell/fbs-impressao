@@ -1,8 +1,12 @@
 import type { Draft } from './draft'
-import { PHOTO_URL } from './garments'
+import { PHOTO_URL, SIZE_CHART, type Garment } from './garments'
 
 export const DEFAULT_BACKGROUND = '#d6d7d9'
 export const MODEL_PROOF_SCALE = .8
+export function visualWidth(garment: Garment, fitted: boolean) {
+  const base = garment === 'polo' && fitted ? SIZE_CHART.polo['Feminina M'] : SIZE_CHART[garment].M
+  return base[0] * MODEL_PROOF_SCALE
+}
 const MODEL_MASK = '/mockup/modelos-mascara.png'
 
 export function presentationBackground(draft: Pick<Draft, 'presentationBackground'>) {
@@ -35,6 +39,7 @@ export function prepareModelPhoto() {
     if (!ctx) throw new Error('Não foi possível preparar o fundo do modelo.')
     ctx.drawImage(photo, 0, 0)
     ctx.globalCompositeOperation = 'destination-in'
+    ctx.filter = 'blur(0.7px)'
     ctx.drawImage(matte, 0, 0)
     const url = canvas.toDataURL('image/png')
     canvas.width = canvas.height = 0

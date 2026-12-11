@@ -9,9 +9,9 @@ export function paperSize(paper: PaperGuide) {
 
 // Photo landmarks are estimates until measured against the physical garment.
 // They project the SAME cm coordinates; camera changes never mutate the layer.
-export function torsoProjection(measures: Measurements, view: View, body: Rect, neckY: number) {
+export function torsoProjection(measures: Measurements, view: View, body: Rect, neckY: number, baseWidth = measures.width) {
   const area = sizeFor(measures, view)
-  const sx = body.w / measures.width
+  const sx = body.w / baseWidth
   // One physical scale for BOTH art axes. Independent fits squeeze lettering
   // when a generic photo's silhouette differs from the selected size chart.
   const sy = sx

@@ -35,6 +35,8 @@ import { passArtToMockup, readLocalProject, saveLocalProject } from '@/component
 import StudioRetouch from './StudioRetouch'
 import type { StudioAsset } from './studioTypes'
 
+let studioLoaded = false
+let studioWrite = Promise.resolve()
 let sessionAssets: StudioAsset[] = []
 let sessionSelection: string | null = null
 type SavedAsset = Omit<StudioAsset, 'originalUrl' | 'resultUrl' | 'busy' | 'progress'>
@@ -158,7 +160,7 @@ export default function StudioWorkspace() {
   const [zoom, setZoom] = useState(100)
   const [restored, setRestored] = useState(false)
   const [storageError, setStorageError] = useState(false)
-  const [removed, setRemoved] = useState<{ asset: StudioAsset; index: number }>()
+  const [removed, setRemoved] = useState<{ items: StudioAsset[]; index: number }>()
   const [printPpi, setPrintPpi] = useState(300)
   const [retouch, setRetouch] = useState(false)
   const [dragOver, setDragOver] = useState(false)
@@ -184,8 +186,11 @@ export default function StudioWorkspace() {
 
   useEffect(() => {
     let alive = true
+    if (studioLoaded) { setRestored(true); return }
     void readLocalProject<{ assets: SavedAsset[]; selection: string | null }>('studio').then(saved => {
-      if (!alive || !saved || sessionAssets.length) return
+      if (!alive) return
+      studioLoaded = true
+      if (!saved || sessionAssets.length) return
       setAssets(saved.assets.map(asset => {
         const originalUrl = URL.createObjectURL(asset.originalFile)
         return { ...asset, originalUrl, resultUrl: asset.resultBlob === asset.originalFile ? originalUrl : URL.createObjectURL(asset.resultBlob), busy: null, progress: null }
@@ -196,15 +201,17 @@ export default function StudioWorkspace() {
   }, [])
 
   useEffect(() => {
-    if (!restored || anyBusy) return
+    if (!studioLoaded || !restored || anyBusy) return
     const snapshot = assets.map(({ originalUrl, resultUrl, busy, progress, ...asset }) => {
       void originalUrl; void resultUrl; void busy; void progress
       return asset
     })
-    void saveLocalProject('studio', { assets: snapshot, selection: selectedId }).then(() => setStorageError(false), () => setStorageError(true))
+    studioWrite = studioWrite.catch(() => undefined).then(() => saveLocalProject('studio', { assets: snapshot, selection: selectedId }))
+    const current = studioWrite
+    void current.then(() => { if (current === studioWrite) setStorageError(false) }, () => { if (current === studioWrite) setStorageError(true) })
   }, [assets, selectedId, restored, anyBusy])
 
-  useEffect(() => () => { if (removed) releaseAsset(removed.asset) }, [removed])
+  useEffect(() => () => { if (removed) removed.items.forEach(releaseAsset) }, [removed])
 
   const addFiles = useCallback(async (files: File[]) => {
     const accepted = files.filter((f) => ACCEPTED.has(f.type) && f.size <= 20_000_000)
@@ -475,18 +482,23 @@ export default function StudioWorkspace() {
     const index = assets.findIndex(asset => asset.id === id)
     if (index < 0) return
     const next = assets.filter(asset => asset.id !== id)
-    setRemoved({ asset: assets[index], index })
+    setRemoved({ items: [assets[index]], index })
+    if (selectedId === id) setRetouch(false)
     setAssets(next)
     if (selectedId === id) setSelectedId(next[0]?.id ?? null)
   }, [assets, selectedId])
 
   const undoRemoval = useCallback(() => {
     if (!removed) return
-    const { asset, index } = removed
-    const originalUrl = URL.createObjectURL(asset.originalFile)
-    const resultUrl = asset.resultBlob === asset.originalFile ? originalUrl : URL.createObjectURL(asset.resultBlob)
-    setAssets(list => [...list.slice(0, index), { ...asset, originalUrl, resultUrl }, ...list.slice(index)])
-    setSelectedId(asset.id)
+    const { items, index } = removed
+    const restoredItems = items.map(asset => {
+      const originalUrl = URL.createObjectURL(asset.originalFile)
+      const resultUrl = asset.resultBlob === asset.originalFile ? originalUrl : URL.createObjectURL(asset.resultBlob)
+      return { ...asset, originalUrl, resultUrl }
+    })
+    setAssets(list => [...list.slice(0, index), ...restoredItems, ...list.slice(index)])
+    setSelectedId(items[0].id)
+    setRetouch(false)
     setRemoved(undefined)
   }, [removed])
 
@@ -595,6 +607,12 @@ export default function StudioWorkspace() {
           <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             Artes {assets.length > 0 && <Badge variant="secondary">{assets.length}</Badge>}
           </span>
+          {!!assets.length && <Button size="sm" variant="ghost" disabled={anyBusy || retouch} onClick={() => {
+            if (!window.confirm('Limpar todas as imagens do Studio? O mockup e a fila DTF serão preservados.')) return
+            setRemoved({ items: assets, index: 0 })
+            setAssets([])
+            setSelectedId(null)
+          }}>Limpar Studio</Button>}
         </div>
 
         <div className="flex-1 space-y-2 overflow-y-auto px-4 pb-4">
@@ -631,7 +649,9 @@ export default function StudioWorkspace() {
                   <button
                     type="button"
                     onClick={() => removeAsset(a.id)}
-                    className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:text-destructive focus:opacity-100 group-hover:opacity-100"
+                    className="shrink-0 rounded p-2 text-destructive hover:bg-destructive/10"
+                    aria-label={`Remover ${a.name} do Studio`}
+                    disabled={anyBusy}
                     title="Remover"
                   >
                     <X className="h-3.5 w-3.5" />

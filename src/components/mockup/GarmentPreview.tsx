@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { presentationBackground, prepareModelPhoto } from './presentation'
+import { visualWidth, presentationBackground, prepareModelPhoto } from './presentation'
 import { photoProjection, referencePhotoFor, type ReferencePhoto } from './referencePhoto'
 import { sleeveColorAssets, sleeveColors, sleeveToneKey } from './sleeveAssets'
 import type { Draft, Layer } from './draft'
@@ -8,7 +8,7 @@ import { expandFrame } from './proofLayout'
 import { torsoProjection, wornBody, sleevePhotoPath, frameWithPaper, guideCenter } from './physicalScene'
 import { ArtworkEditor, ArtworkMarkers, ArtworkPaint, type ArtworkControls } from './ArtworkPreview'
 import { GARMENTS, isSleeve, panelFor, PHOTO_HEIGHT, PHOTO_URL, PHOTO_WIDTH, sizeFor, sleeveMeasurements, VIEWS, type Rect, type View } from './garments'
-import { photoPaths, projectionTransform, STUDIO_HEIGHT, STUDIO_WIDTH, studioPhotoScene, type PhotoAssets, type PhotoDetail, type PrintProjection } from './studioPhotos'
+import { studioProduct, photoPaths, projectionTransform, STUDIO_HEIGHT, STUDIO_WIDTH, studioPhotoScene, type PhotoAssets, type PhotoDetail, type PrintProjection } from './studioPhotos'
 
 interface PreviewProps extends ArtworkControls {
   draft: Draft
@@ -78,8 +78,8 @@ function toneMatrix(hex: string) {
   // A neutral fabric photo retains the variation in its fibers, even in navy.
   const color = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
   const rows = color.map(channel => {
-    const slope = .10 + .58 * channel
-    const referenceLight = .72
+    const slope = .15 + .74 * channel
+    const referenceLight = .86
     return `${slope * .2126} ${slope * .7152} ${slope * .0722} 0 ${channel * .93 - slope * referenceLight}`
   })
   return rows.join(' ') + ' 0 0 0 1 0'
@@ -146,7 +146,7 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
   const id = useId().replace(/[^\w-]/g, '')
   const { garment, layers } = draft
   const colors = draft.colors[garment]
-  const { panel, image, frame: photoFrame, active, face } = studioPhotoScene(draft, view, detail, aspect)
+  const { panel, image, frame: photoFrame, active, face } = studioPhotoScene(draft, view, detail, aspect, visualWidth(garment, studioProduct(draft) === 'polo'))
   const frame = frameWithPaper(photoFrame, controls.paper, controls.guides, guideCenter(layers, controls.selected, draft.sizes[garment], view), (x, y) => studioPoint(active, draft, x, y))
   const paths = photoPaths(draft, view)
   const photo = assets?.[paths.photo] ?? paths.photo
@@ -240,7 +240,7 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   ] as const
   const sleeve = sleeves.find(part => part.view === view)
   const body = wornBody(garment, front)
-  const torso = torsoProjection(profile, face, body, front ? (garment === 'baby' ? 130 : garment === 'polo' ? 88 : 109) : (garment === 'baby' ? 76 : 62))
+  const torso = torsoProjection(profile, face, body, front ? (garment === 'baby' ? 130 : garment === 'polo' ? 88 : 109) : (garment === 'baby' ? 76 : 62), visualWidth(garment, studioProduct(draft) === 'polo'))
   const p = sleeve ? { ...project(sleeve.box, view), sx: project(sleeve.box, view).scale, sy: project(sleeve.box, view).scale } : torso
   const sleeveTransform = (part: typeof sleeves[number]) => {
     const box = part.box
@@ -297,7 +297,7 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
     </defs>
     <clipPath id={`${id}-photo-cell`}><rect x="0" y="0" width={PHOTO_WIDTH} height={PHOTO_HEIGHT} /></clipPath>
     <image href={photo} x={image.x} y={image.y} width={image.w} height={image.h} clipPath={`url(#${id}-photo-cell)`} />
-    {parts.map(({ path }, index) => <g key={path} clipPath={`url(#${id}-part-${index})`}>
+    {parts.map(({ path, color }, index) => /^#(f7f7f7|ffffff)$/i.test(color) ? null : <g key={path} clipPath={`url(#${id}-part-${index})`}>
       <image href={photo} x={image.x} y={image.y} width={image.w} height={image.h} filter={`url(#${id}-tone-${index})`} />
     </g>)}
     {poloTrim && <g clipPath={`url(#${id}-finishes-fabric)`}>

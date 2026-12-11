@@ -62,7 +62,10 @@ function openDrafts() {
   })
 }
 
-export async function readDraft() { return readLocalProject<Draft>('active') }
+export async function readDraft() {
+  await pendingSave.catch(() => undefined)
+  return readLocalProject<Draft>('active')
+}
 
 export async function readLocalProject<T>(key: string) {
   const db = await openDrafts()

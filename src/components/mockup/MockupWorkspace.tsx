@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowDownToLine, ArrowRight, Copy, ImagePlus, Redo2, Shirt, Trash2, Type, Undo2, UserRound } from 'lucide-react'
@@ -6,14 +6,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
-import { ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
+import { artUrl, layerBounds, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
 import { fitToPaper, paperSize, resizePlacement } from './physicalScene'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, sleeveMeasurements, VIEW_KEYS, VIEWS, type Garment, type Measurements, type SleeveMeasurements, type View } from './garments'
 import type { renderApproval } from './downloads'
 import type { ProofAudience } from './proofLayout'
 import { GarmentPreview } from './GarmentPreview'
-import { DEFAULT_BACKGROUND, presentationBackground } from './presentation'
+import { visualWidth, DEFAULT_BACKGROUND, presentationBackground } from './presentation'
 import { PhotoCalibrationPanel } from './PhotoCalibrationPanel'
 import { referencePhotoFor } from './referencePhoto'
 import { studioProduct } from './studioPhotos'
@@ -82,6 +82,10 @@ interface Drag {
   moved: boolean
 }
 
+const ArtThumbnail = memo(function ArtThumbnail({ svg }: { svg: string }) {
+  return <img src={artUrl(svg)} alt="" loading="lazy" />
+})
+
 export default function MockupWorkspace() {
   const navigate = useNavigate()
   const addImages = useGangSheetStore(state => state.addImages)
@@ -89,6 +93,7 @@ export default function MockupWorkspace() {
   const transferGroup = `${draft.id}:${draft.garment}`
   const projectGroups = Object.keys(GARMENTS).map(garment => `${draft.id}:${garment}`)
   const hasQueuedTransfer = useGangSheetStore(state => state.images.some(item => item.transferGroup && projectGroups.includes(item.transferGroup)))
+  const canSave = useRef(false)
   const [loaded, setLoaded] = useState(false)
   const [storageFailed, setStorageFailed] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -96,6 +101,7 @@ export default function MockupWorkspace() {
   const modeled = draft.modeled ?? false
   const [guides, setGuides] = useState(true)
   const paper = draft.paperGuide ?? { format: 'A4' as const, landscape: false }
+  const [allViews, setAllViews] = useState(false)
   const [activeId, setActiveId] = useState<string>()
   const [colorPart, setColorPart] = useState<keyof typeof COLOR_LABELS>('all')
   const [textValue, setTextValue] = useState('')
@@ -104,7 +110,6 @@ export default function MockupWorkspace() {
   const [lineSpacing, setLineSpacing] = useState(1.2)
   const [ink, setInk] = useState(DEFAULT_INK)
   const [ppi, setPpi] = useState(300)
-  const [scaleWithSize, setScaleWithSize] = useState(false)
   const [format, setFormat] = useState<Format>('approval-png')
   const [audience, setAudience] = useState<ProofAudience>('client')
   const approvalDialog = useRef<HTMLDialogElement>(null)
@@ -162,6 +167,15 @@ export default function MockupWorkspace() {
 
   const relevantPpi = selected ? layerPpi(selected) : undefined
   const warnings = draft.layers.filter(layer => outsidePrintArea(layer, sizeFor(measurements, layer.view), draft.garment))
+  const nearEdge = draft.layers.some(layer => {
+    if (isSleeve(layer.view) || referencePhotoFor(draft, layer.view, modeled)) return false
+    const box = layerBounds(layer)
+    const half = sizeFor(measurements, layer.view).w / 2
+    const base = visualWidth(draft.garment, fitted)
+    const gap = layer.view === 'front' ? measurements.frontNeckGap : measurements.backNeckGap
+    return Math.max(half - box.x, box.x + box.w - half) > base * .46 ||
+      box.y + box.h + (gap ?? 2) > base * (layer.view === 'front' ? 1.26 : 1.46)
+  })
   const warnHere = warnings.some(layer => layer.view === view)
   const exportBlocked = format === 'print-zip'
     ? !draft.layers.length || !!warnings.length
@@ -179,7 +193,7 @@ export default function MockupWorkspace() {
 
   function updateProfile(garment: Garment, next: Measurements, poloFit = draft.poloFit) {
     commit({ ...draft, garment, poloFit, sizes: { ...draft.sizes, [garment]: next },
-      layers: draft.layers.map(layer => resizePlacement(layer, measurements, next, scaleWithSize)) })
+      layers: draft.layers.map(layer => resizePlacement(layer, measurements, next, false)) })
   }
 
   function updateMeasurement(key: keyof Measurements, value: number | undefined) {
@@ -195,7 +209,7 @@ export default function MockupWorkspace() {
     let alive = true
     async function restore() {
       let saved: Draft | undefined
-      try { saved = await readDraft() }
+      try { saved = await readDraft(); if (alive) canSave.current = true }
       catch { if (alive) setStorageFailed(true) }
       if (!alive) return
       const next = saved ?? newDraft()
@@ -224,7 +238,7 @@ export default function MockupWorkspace() {
   }, [])
 
   useEffect(() => {
-    if (!loaded) return
+    if (!loaded || !canSave.current) return
     latestDraft.current = draft
     if (drag.current) return
     setSaving(true)
@@ -330,8 +344,9 @@ export default function MockupWorkspace() {
     const layers = batch.flatMap(({ art, face }): Layer[] => {
       if (!face) return []
       const size = sizeFor(measurements, face)
-      const x = draft.garment === 'polo' && face === 'front' ? size.w * .74 : size.w / 2
-      const layer = { ...art, id: crypto.randomUUID(), view: face, x, y: size.h / 3, angle: 0,
+      const chest = draft.garment === 'polo' && face === 'front'
+      const x = chest ? size.w * .72 : size.w / 2
+      const layer = { ...art, id: crypto.randomUUID(), view: face, x, y: chest ? 10 : size.h / 3, angle: 0,
         width: Math.min(isSleeve(face) ? 8 : face === 'front' ? 9 : 18, size.w * .8, size.h * .52 / art.ratio) }
       return [{ ...layer, ...guidedPosition(layer, size, draft.garment, layer.x, layer.y) }]
     })
@@ -372,8 +387,8 @@ export default function MockupWorkspace() {
 
   function placeAt(place: 'left' | 'right' | 'center' | 'top' | 'bottom') {
     if (!selected) return
-    const x = place === 'left' ? dimensions.w * .76 : place === 'right' ? dimensions.w * .24 : dimensions.w / 2
-    const y = place === 'top' ? dimensions.h * .17 : place === 'bottom' ? dimensions.h * .83 : dimensions.h * .35
+    const x = place === 'left' ? dimensions.w * .72 : place === 'right' ? dimensions.w * .28 : dimensions.w / 2
+    const y = place === 'left' || place === 'right' ? 10 : place === 'top' ? dimensions.h * .17 : place === 'bottom' ? dimensions.h * .83 : dimensions.h * .35
     patchLayer(guidedPosition(selected, dimensions, draft.garment, x, y))
   }
 
@@ -506,7 +521,7 @@ export default function MockupWorkspace() {
       <fieldset disabled={disabled} className="mockup-grid">
         <aside className="mockup-controls">
           <Card title="Peça">
-            <label className="mockup-field"><span>Nome do pedido</span><Input value={draft.title} maxLength={90} placeholder="Opcional" onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
+            <label className="mockup-field"><span>Nome do pedido</span><Input value={draft.title} maxLength={90} placeholder="Opcional" onChange={event => setDraft({ ...draft, title: event.target.value, updatedAt: Date.now() })} /></label>
             <label className="mockup-field"><span>Modelo de camiseta</span>
               <select value={draft.garment} onChange={event => {
                 const garment = event.target.value as Garment
@@ -515,6 +530,18 @@ export default function MockupWorkspace() {
                 {Object.entries(GARMENTS).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
               </select>
             </label>
+            {draft.garment === 'polo' && <label className="mockup-field"><span>Modelagem</span>
+              <select aria-label="Modelagem" value={fitted ? 'fitted' : 'regular'} onChange={event => {
+                const female = event.target.value === 'fitted'
+                const [width, height] = SIZE_CHART.polo[female ? 'Feminina M' : 'M']
+                updateProfile('polo', { ...measurements, width, height }, female ? 'fitted' : 'regular')
+              }}>
+                <option value="regular">Masculina</option><option value="fitted">Feminina</option>
+              </select>
+            </label>}
+            <NumberField title="Quantidade de camisetas" integer min={1} max={10000} value={draft.quantity} onChange={quantity => commit({ ...draft, quantity })} />
+            <details className="mockup-details">
+              <summary>Medidas de referência</summary>
             <label className="mockup-field"><span>Tamanho FBS</span>
               <select value={chartSize(draft.garment, measurements) ?? ''} onChange={event => {
                 const grade: Record<string, readonly [number, number]> = SIZE_CHART[draft.garment]
@@ -526,10 +553,7 @@ export default function MockupWorkspace() {
                 {Object.entries(SIZE_CHART[draft.garment]).map(([name,[w,h]]) => <option value={name} key={name}>{name} · {w} × {h} cm</option>)}
               </select>
             </label>
-            <label className="mockup-inline"><input type="checkbox" checked={scaleWithSize} onChange={event => setScaleWithSize(event.target.checked)} /> Redimensionar artes ao trocar tamanho</label>
-            <NumberField title="Quantidade de camisetas" integer min={1} max={10000} value={draft.quantity} onChange={quantity => commit({ ...draft, quantity })} />
-            <details className="mockup-details">
-              <summary>Medidas de referência</summary>
+              <p>A grade indica a peça de produção. A foto usa a base padrão do corte. As medidas da arte são mantidas.</p>
               <div className="mockup-pair">
                 <NumberField title="Largura (cm)" min={20} max={110} value={measurements.width} onChange={width => updateMeasurement('width', width)} />
                 <NumberField title="Altura (cm)" min={25} value={measurements.height} onChange={height => updateMeasurement('height', height)} />
@@ -648,7 +672,7 @@ export default function MockupWorkspace() {
               {VIEWS[face]} {draft.layers.some(layer => layer.view === face) && <span aria-label="com arte">•</span>}
             </button>)}
           </div>
-          <div ref={canvasRef} tabIndex={-1} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`}
+          <div data-torso={!isSleeve(view) && !ownPhoto} ref={canvasRef} tabIndex={-1} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`}
             onPointerMove={moveDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag}
             onDragOver={event => { event.preventDefault(); setDraggingOver(true) }}
             onDragLeave={() => setDraggingOver(false)}
@@ -682,12 +706,28 @@ export default function MockupWorkspace() {
         </section>
 
         <aside className="mockup-controls">
-          <Card title="Camadas da vista">
+          <Card title={`Artes do pedido · ${draft.layers.length}`}>
+            <div className="mockup-library">
+              <button type="button" aria-pressed={!allViews} onClick={() => setAllViews(false)}>Nesta vista</button>
+              <button type="button" aria-pressed={allViews} onClick={() => setAllViews(true)}>Todas ({draft.layers.length})</button>
+            </div>
             {isSleeve(view) && <p>O lado é o de quem veste a peça.</p>}
-            {!currentLayers.length && <p>Insira uma imagem ou um texto em {VIEWS[view].toLowerCase()}.</p>}
-            {currentLayers.map(layer => <button type="button" className="mockup-layer" key={layer.id} aria-pressed={layer.id === activeId} onClick={() => selectLayer(layer)}>
-              {layer.text ? <Type size={14} /> : <ImagePlus size={14} />}<span>{layer.name}</span>
-            </button>)}
+            {!currentLayers.length && !allViews && <p>Sem estampa em {VIEWS[view].toLowerCase()}.</p>}
+            {(allViews ? draft.layers : currentLayers).map(layer => <div key={layer.id} className="mockup-asset">
+              <button type="button" className="mockup-layer" aria-pressed={layer.id === activeId} disabled={pendingText && view !== layer.view}
+                onClick={() => { setView(layer.view); selectLayer(layer) }}>
+                <ArtThumbnail svg={layer.artwork} />
+                <span>{allViews && <strong>{VIEWS[layer.view]} · </strong>}{layer.name}</span>
+              </button>
+              <button type="button" className="mockup-trash" aria-label={`Excluir ${layer.name} de ${VIEWS[layer.view]}`}
+                disabled={pendingText && layer.id !== activeId} onClick={() => removeLayer(layer.id)}><Trash2 size={16} /></button>
+            </div>)}
+            {draft.layers.length > 0 && <button type="button" className="mockup-clear" disabled={pendingText}
+              onClick={() => {
+                if (!window.confirm(`Remover as ${draft.layers.length} artes de todas as vistas? O Studio e a fila DTF serão preservados.`)) return
+                commit({ ...draft, layers: [] })
+                clearTextSelection()
+              }}>Limpar artes do mockup</button>}
             {selected && <div className="mockup-inline">
               <Button variant="ghost" size="sm" aria-label="Duplicar camada" disabled={pendingText} onClick={() => {
                 const clone = { ...selected, id: crypto.randomUUID(), x: selected.x + 1, y: selected.y + 1 }
@@ -743,6 +783,7 @@ export default function MockupWorkspace() {
           </Card>}
 
           <Card title="Exportar">
+            {nearEdge && <p role="status" className="mockup-warning">Arte próxima à borda da foto padrão. Confira se a prévia mostra a estampa inteira. A matriz DTF mantém a medida original.</p>}
             <label className="mockup-field"><span>Apresentação</span><select aria-label="Apresentação" value={audience} onChange={event => setAudience(event.target.value as ProofAudience)}>
               <option value="client">Aprovação do cliente</option><option value="designer">Ficha do designer</option>
             </select></label>
@@ -785,7 +826,7 @@ export default function MockupWorkspace() {
             })}>Baixar PDF</Button>
             <Button type="button" variant="ghost" onClick={() => approvalDialog.current?.close()}>Fechar</Button>
           </div>
-          <img src={approval.url} alt="Prancha de aprovação com todas as vistas e medidas" />
+          <div className="mockup-proof-body"><img src={approval.url} alt="Prancha de aprovação com todas as vistas e medidas" /></div>
         </>}
       </dialog>
     </main>

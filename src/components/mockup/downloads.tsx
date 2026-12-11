@@ -2,7 +2,7 @@ import { canvasToBlob, downloadBlob, loadImageFromBlob } from '@/lib/imageTools/
 import { changeDpiBlob } from 'changedpi'
 import { dataUrl, layerBounds, layerPpi, type Transfer } from './artwork'
 import type { Draft } from './draft'
-import { MODEL_PROOF_SCALE, presentationBackground, prepareModelPhoto } from './presentation'
+import { presentationBackground, prepareModelPhoto } from './presentation'
 import { referencePhotoFor } from './referencePhoto'
 import { GarmentPreview } from './GarmentPreview'
 import { sleevePhotoPath } from './physicalScene'
@@ -25,11 +25,11 @@ function makeCanvas(width: number, height: number) {
   return { canvas, ctx }
 }
 
-async function pngFromSvg(svg: string, width: number, height: number) {
+async function canvasFromSvg(svg: string, width: number, height: number) {
   const image = await loadImageFromBlob(new Blob([svg], { type: 'image/svg+xml' }))
   const { canvas, ctx } = makeCanvas(width, height)
   ctx.drawImage(image, 0, 0, width, height)
-  return canvasToBlob(canvas)
+  return canvas
 }
 
 function proofLabel({ view, detail }: ProofView) {
@@ -75,7 +75,7 @@ async function renderPhoto(draft: Draft, proof: ProofView, modeled: boolean, ass
   const viewport = markup.match(/viewBox="([^"]+)"/)?.[1].split(' ').map(Number)
   if (!viewport || !viewport.every(Number.isFinite) || viewport[2] <= 0 || viewport[3] <= 0) throw new Error('A área da foto é inválida.')
   const height = Math.round(width * viewport[3] / viewport[2])
-  return loadImageFromBlob(await pngFromSvg(markup.replace('<svg ', `<svg width="${width}" height="${height}" `), width, height))
+  return canvasFromSvg(markup.replace('<svg ', `<svg width="${width}" height="${height}" `), width, height)
 }
 
 function drawHeading(ctx: CanvasRenderingContext2D, draft: Draft, width: number) {
@@ -94,23 +94,24 @@ function labelLines(draft: Draft, proof: ProofView) {
   if (proof.detail === 'collar') return []
   const detail = proof.detail
   return draft.layers.filter(layer => layer.view === proof.view && (typeof detail !== 'object' || layer.id === detail.layerId)).map((layer, index) =>
-    `${index + 1}. ${layer.name}    ${fmt.format(layer.width)} × ${fmt.format(layer.width * layer.ratio)} cm`)
+    `${index + 1}. ${fmt.format(layer.width)} × ${fmt.format(layer.width * layer.ratio)} cm`)
 }
 
-function drawPanel(ctx: CanvasRenderingContext2D, photo: HTMLImageElement, proof: ProofView, lines: string[],
-  x: number, y: number, width: number, height: number, labelSize = 34, background = '#f2f3f6', visualScale = 1) {
+function drawPanel(ctx: CanvasRenderingContext2D, photo: HTMLCanvasElement, proof: ProofView, lines: string[],
+  x: number, y: number, width: number, height: number, labelSize = 34, background = '#f2f3f6') {
   ctx.fillStyle = '#182137'
   ctx.font = `700 ${labelSize}px sans-serif`
   ctx.fillText(proofLabel(proof), x, y, width)
   const photoY = y + 30
-  const scale = Math.min(width / photo.naturalWidth, height / photo.naturalHeight) * visualScale
-  const photoWidth = photo.naturalWidth * scale
-  const photoHeight = photo.naturalHeight * scale
+  const scale = Math.min(width / photo.width, height / photo.height)
+  const photoWidth = photo.width * scale
+  const photoHeight = photo.height * scale
   if (background !== 'transparent') {
     ctx.fillStyle = background
     ctx.fillRect(x, photoY, width, height)
   }
   ctx.drawImage(photo, x + (width - photoWidth) / 2, photoY + (height - photoHeight) / 2, photoWidth, photoHeight)
+  photo.width = photo.height = 0
   ctx.font = '28px sans-serif'
   ctx.fillStyle = '#20273b'
   lines.forEach((line, index) => ctx.fillText(line, x + 4, photoY + height + 46 + index * 40, width - 8))
@@ -120,7 +121,7 @@ async function proofCard(draft: Draft, proof: ProofView, modeled: boolean, asset
   const photo = await renderPhoto(draft, proof, modeled, assets, 1800, true)
   const width = 1800
   const bodyWidth = width - 144
-  const bodyHeight = Math.round(Math.min(1770, bodyWidth * photo.naturalHeight / photo.naturalWidth))
+  const bodyHeight = Math.round(Math.min(1770, bodyWidth * photo.height / photo.width))
   const lines = labelLines(draft, proof)
   const { canvas, ctx } = makeCanvas(width, 320 + bodyHeight + lines.length * 40)
   if (presentationBackground(draft) !== 'transparent') {
@@ -128,7 +129,7 @@ async function proofCard(draft: Draft, proof: ProofView, modeled: boolean, asset
     ctx.fillRect(0, 0, canvas.width, canvas.height)
   }
   drawHeading(ctx, draft, width)
-  drawPanel(ctx, photo, proof, lines, 72, 243, bodyWidth, bodyHeight, 34, presentationBackground(draft), modeled && !isSleeve(proof.view) && !proof.detail ? MODEL_PROOF_SCALE : 1)
+  drawPanel(ctx, photo, proof, lines, 72, 243, bodyWidth, bodyHeight, 34, presentationBackground(draft))
   return { png: await canvasToBlob(canvas), width: canvas.width, height: canvas.height }
 }
 
@@ -269,7 +270,7 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
     resolution: layerPpi(layer),
   })))
   const rowHeight = designer ? 147 : 81
-  const height = Math.max(3000, measuresY + Math.max(1, rows.length) * rowHeight + 115)
+  const height = Math.max(3000, measuresY + Math.max(1, designer ? rows.length : Math.ceil(rows.length / 2)) * rowHeight + 115)
   if (height > 9000) throw new Error('Há artes demais nesta prancha. Divida o pedido em projetos menores.')
   const { canvas, ctx } = makeCanvas(width, height)
   if (presentationBackground(draft) !== 'transparent') {
@@ -296,7 +297,7 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   const mainWidth = (contentWidth - railWidth - gap * 2) / 2
   for (const [index, proof] of main.entries()) {
     const photo = await renderPhoto(draft, proof, modeled, assets, mainWidth, false, mainWidth / photoHeight)
-    drawPanel(ctx, photo, proof, [], margin + index * (mainWidth + gap), photoTop, mainWidth, photoHeight, 46, presentationBackground(draft), modeled ? MODEL_PROOF_SCALE : 1)
+    drawPanel(ctx, photo, proof, [], margin + index * (mainWidth + gap), photoTop, mainWidth, photoHeight, 46, presentationBackground(draft))
   }
   const filled = details.filter(proof => !isSleeve(proof.view) || draft.layers.some(layer => layer.view === proof.view))
   filled.sort((a, b) => (isSleeve(a.view) ? 0 : a.detail && a.detail !== 'collar' ? 1 : 2) - (isSleeve(b.view) ? 0 : b.detail && b.detail !== 'collar' ? 1 : 2))
@@ -348,6 +349,21 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   ctx.fillText(designer ? 'Dimensão da arte visível · A matriz por vista inclui o espaçamento entre aplicações · Cotas pendentes exigem medição da peça' : 'Largura × altura · Esquerda e direita de quem veste', margin, measuresY - 34, contentWidth)
   if (!rows.length) ctx.fillText('Sem estampa', margin, measuresY + 44)
   rows.forEach((row, index) => {
+    if (!designer) {
+      const x = margin + (index % 2) * (contentWidth + gap) / 2
+      const w = (contentWidth - gap) / 2
+      const y = measuresY + Math.floor(index / 2) * rowHeight
+      ctx.fillStyle = '#edf2f5'
+      ctx.fillRect(x, y, w, rowHeight - 5)
+      ctx.fillStyle = '#17364b'
+      ctx.font = '600 50px sans-serif'
+      const same = rows.filter(item => item.view === row.view)
+      ctx.fillText(VIEWS[row.view] + (same.length > 1 ? ' ' + (same.indexOf(row) + 1) : ''), x + 26, y + 55, w * .47)
+      ctx.textAlign = 'right'
+      ctx.fillText(row.dimensions, x + w - 26, y + 55, w * .49)
+      ctx.textAlign = 'left'
+      return
+    }
     const y = measuresY + rowHeight * index
     ctx.fillStyle = index % 2 ? '#fff' : '#f2f5f6'
     ctx.fillRect(margin, y, contentWidth, rowHeight - 2)
@@ -372,7 +388,7 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
     : modeled && studioProduct(draft) === 'polo'
       ? 'Simulação com modelo · Base de polo genérica, modelagem feminina pendente'
       : 'Simulação de aplicação · Laterais ilustrativas · Calibração física da peça pendente'
-  ctx.fillText(footer, margin, height - 45, contentWidth)
+  ctx.fillText(footer + (own.length ? '' : ' · Escala visual padrão · Medidas da arte plana'), margin, height - 45, contentWidth)
   return { png: await canvasToBlob(canvas), width, height, audience }
 }
 
@@ -382,7 +398,7 @@ export async function downloadApproval(draft: Draft, modeled: boolean, pdf: bool
 }
 
 async function printPng(transfer: Transfer, ppi: number) {
-  return changeDpiBlob(await pngFromSvg(transfer.svg, transfer.widthPx, transfer.heightPx), ppi)
+  return changeDpiBlob(await canvasToBlob(await canvasFromSvg(transfer.svg, transfer.widthPx, transfer.heightPx)), ppi)
 }
 
 export async function downloadPrintZip(transfers: Transfer[], ppi: number, title: string) {

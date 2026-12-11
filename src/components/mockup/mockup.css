@@ -96,3 +96,38 @@
 .mockup-reference-canvas { display: block; width: 100%; height: min(42vh, 440px); cursor: crosshair; margin: .5rem 0; }
 .mockup-stage:has(.mockup-reference[open]) { position: static; }
 .mockup-stage:has(.mockup-reference[open]) .mockup-stage-canvas { display: none; }
+
+/* Photo workspace */
+.mockup-stage {border-radius:18px;box-shadow:0 12px 34px #071a3014;}
+.mockup-stage-bar,.mockup-views,.mockup-save-state {background:#101c2b;color:#d3deeb;}
+.mockup-save-state {font-size:11px;letter-spacing:.035em;color:#a9c4d6}
+.mockup-stage-bar {gap:4px}
+.mockup-stage-bar .mockup-inline {gap:3px}
+.mockup-mode button,.mockup-views button {border-color:transparent;color:#ccd7e3;min-height:34px}
+.mockup-mode button[aria-pressed=true]{background:#82f2df;color:#0b2633;border-color:transparent}
+.mockup-views {display:grid;grid-template-columns:repeat(4,1fr);padding:0 .55rem .5rem;}
+.mockup-views button {justify-content:center;padding:4px;font-size:clamp(10px,1vw,12px)}
+.mockup-views button[aria-pressed=true]{background:#253951;border-color:#3f566a;color:white;}
+.mockup-views button span {color:#75efdb}
+.mockup-stage-canvas {background:radial-gradient(#8496ad33 .85px,transparent 1px) 0 0/16px 16px,linear-gradient(145deg,#f2f5f8,#dce4ec);min-width:0;grid-template:100% / 100%}
+.fbs-garment-preview {min-height:0;min-width:0;padding:0;max-width:none}
+.mockup-stage-canvas[data-torso=true] .fbs-garment-preview {width:80%;height:80%;filter:drop-shadow(0 8px 14px #162e4619)}
+.mockup-library,.mockup-asset {display:grid;grid-template-columns:1fr 1fr;gap:5px;min-width:0}
+.mockup-library button,.mockup-clear {border-radius:8px;font-size:12px;font-weight:600;padding:8px}
+.mockup-library button[aria-pressed=true]{background:#153247;color:#fff}
+.mockup-asset {grid-template-columns:minmax(0,1fr) 38px}
+.mockup-card {min-width:0;grid-template-columns:minmax(0,1fr)}
+.mockup-layer img {height:32px;width:32px;object-fit:contain;background:#9aaaba;border-radius:5px;flex-shrink:0}
+.mockup-trash {display:grid;place-items:center;border-radius:8px;background:#db495210;color:#c84149}
+.mockup-clear {border:1px solid hsl(var(--border))}
+.mockup-clear:hover,.mockup-trash:hover {background:#ba2d3b;color:white}
+.mockup-proof-dialog[open] {display:flex;flex-direction:column;overflow:hidden;padding:0;border:0;max-height:94dvh}
+.mockup-proof-body {overflow:auto;min-height:0}
+.mockup-proof-actions {flex:none;position:static;align-items:center;background:#101c2b;padding:10px;color:white;gap:5px}
+.mockup-proof-actions button:nth-child(2) {background:white;color:#182137}
+.mockup-proof-actions button:last-child {margin-left:auto}
+@media(max-width:480px){.mockup-proof-actions button {padding:6px;font-size:12px}.mockup-mode button{padding:5px;font-size:11px}}
+.mockup-card > button {max-width:100%;white-space:normal;line-height:1.3;height:auto;min-height:36px;font-size:12px;padding:8px;gap:4px}
+.mockup-card > button svg {flex:none}
+.mockup-card .mockup-inline {flex-wrap:wrap;gap:.3rem}
+.mockup-stage-canvas[data-torso=true] {min-height:320px}

@@ -105,7 +105,7 @@ export interface PrintProjection {
   angle: number
 }
 
-export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail, aspect?: number) {
+export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail, aspect?: number, baseWidth?: number) {
   const { garment, layers } = draft
   const face = isSleeve(view) ? 'front' : view
   const panels = PANELS[studioProduct(draft)]
@@ -127,7 +127,7 @@ export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail,
   })
   const area = sizeFor(measurements, face)
   const neckY = (face === 'front' ? (garment === 'polo' ? 115 : garment === 'baby' ? 120 : 101) : garment === 'polo' ? 60 : 58)
-  const physical = torsoProjection(measurements, face, panel.body, neckY)
+  const physical = torsoProjection(measurements, face, panel.body, neckY, baseWidth)
   const body = { view: face, x: physical.x + area.w * physical.sx / 2, y: physical.y + area.h * physical.sy / 2, scale: physical.sx, scaleY: physical.sy, angle: 0 }
   const active = isSleeve(view) ? sleeves.find(sleeve => sleeve.view === view)! : body
   const other = [body, ...sleeves].filter(part => part !== active)
