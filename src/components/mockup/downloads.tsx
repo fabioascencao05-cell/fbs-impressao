@@ -3,6 +3,8 @@ import { changeDpiBlob } from 'changedpi'
 import { dataUrl, layerBounds, layerPpi, type Transfer } from './artwork'
 import type { Draft } from './draft'
 import { GarmentPreview } from './GarmentPreview'
+import { sleevePhotoPath } from './physicalScene'
+import { prepareSleeves } from './sleeveAssets'
 import { chartSize, GARMENTS, isSleeve, PHOTO_URL, sizeFor, VIEW_KEYS, VIEWS, type View } from './garments'
 import { photoPaths, studioProduct, type PhotoAssets, type PhotoDetail } from './studioPhotos'
 
@@ -46,7 +48,8 @@ function filename(label: string) {
 async function embedPhotos(draft: Draft, proofs: ProofView[], modeled: boolean): Promise<PhotoAssets> {
   const urls = new Set<string>()
   for (const { view } of proofs) {
-    if (modeled) urls.add(PHOTO_URL)
+    if (isSleeve(view)) urls.add(sleevePhotoPath(draft))
+    else if (modeled) urls.add(PHOTO_URL)
     else {
       const { photo, trim } = photoPaths(draft, view)
       urls.add(photo)
@@ -59,7 +62,7 @@ async function embedPhotos(draft: Draft, proofs: ProofView[], modeled: boolean):
     if (!response.ok || !blob.type.startsWith('image/')) throw new Error('A foto do mockup não carregou. Tente baixar novamente.')
     return [url, await dataUrl(blob)]
   }))
-  return Object.fromEntries(entries)
+  return { ...Object.fromEntries(entries), ...(proofs.some(proof => isSleeve(proof.view)) ? await prepareSleeves(draft) : {}) }
 }
 
 async function renderPhoto(draft: Draft, proof: ProofView, modeled: boolean, assets: PhotoAssets, width: number, numbered = false, aspect?: number) {
@@ -240,27 +243,25 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   const measurements = draft.sizes[draft.garment]
   const colors = draft.colors[draft.garment]
   const width = 4000
-  const margin = 88
+  const margin = 56
   const contentWidth = width - margin * 2
-  const gap = 36
-  const photosEnd = 1688
-  const detailHeight = 590
-  const columns = details.length === 5 ? 3 : details.length
-  const detailRows = Math.ceil(details.length / columns)
-  const photoSectionEnd = photosEnd + detailHeight * detailRows
-  const diagramY = photoSectionEnd + 262
+  const gap = 14
+  const photoTop = 316
+  const photoHeight = 2050
+  const photoSectionEnd = photoTop + 30 + photoHeight
+  const diagramY = photoSectionEnd + 270
   const measuresY = diagramY + (designer ? 520 : 0)
   const rows = VIEW_KEYS.flatMap(view => draft.layers.filter(layer => layer.view === view).map((layer, index) => ({
     code: artCode(view, index),
     view,
-    title: layer.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/\s+/g, ' ').trim().slice(0, 55),
+    title: layer.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/\s+/g, ' ').trim().slice(0, designer ? 55 : 32),
     dimensions: `${fmt.format(layer.width)} × ${fmt.format(layer.width * layer.ratio)} cm`,
     notes: placementNotes(draft, layer),
     angle: fmt.format(layer.angle),
     resolution: layerPpi(layer),
   })))
   const rowHeight = designer ? 147 : 81
-  const height = Math.max(2800, measuresY + Math.max(1, rows.length) * rowHeight + 145)
+  const height = Math.max(3000, measuresY + Math.max(1, rows.length) * rowHeight + 115)
   if (height > 9000) throw new Error('Há artes demais nesta prancha. Divida o pedido em projetos menores.')
   const { canvas, ctx } = makeCanvas(width, height)
   ctx.fillStyle = '#fff'
@@ -269,9 +270,9 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   ctx.fillRect(margin, 79, 96, 11)
   ctx.font = '700 34px sans-serif'
   ctx.fillText(designer ? 'FICHA DO DESIGNER' : 'APROVAÇÃO DO CLIENTE', margin + 130, 96)
-  ctx.font = '700 90px sans-serif'
+  ctx.font = '700 80px sans-serif'
   ctx.fillText(jobTitle(draft), margin, 198, 3200)
-  ctx.font = '57px sans-serif'
+  ctx.font = '50px sans-serif'
   const style = draft.garment === 'polo' ? (studioProduct(draft) === 'polo' ? ' feminina' : ' masculina') : ''
   ctx.fillText(`${GARMENTS[draft.garment].label}${style} · ${chartSize(draft.garment, measurements)?.replace(/^Feminina /, '') ?? 'Personalizado'} · ${draft.quantity} peça(s) · Peça aberta ${fmt.format(measurements.width)} × ${fmt.format(measurements.height)} cm`, margin, 263, 3520)
   ctx.textAlign = 'right'
@@ -279,29 +280,28 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   ctx.fillText(`Rev. ${draft.revision ?? 1} · ${new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo' }).format(new Date(draft.updatedAt ?? Date.now()))}`, width - margin, 96)
   ctx.textAlign = 'left'
 
-  const detailWidths = details.map((_, index) => {
-    const rowStart = Math.floor(index / columns) * columns
-    const count = Math.min(columns, details.length - rowStart)
-    const space = contentWidth - (count - 1) * gap
-    const inFirstRow = rowStart === 0
-    const sleeveShare = count === 2 ? .5 : count === 3 ? .23 : .2
-    if (!inFirstRow || count === 2) return Math.floor(space / count)
-    if (index < 2) return Math.floor(space * sleeveShare)
-    return Math.floor(space * (count === 4 ? index === 2 ? .34 : .26 : 1 - 2 * sleeveShare))
-  })
-  for (const [index, proof] of [...main, ...details].entries()) {
-    const primary = index < main.length
-    const detailIndex = index - main.length
-    const row = Math.floor(detailIndex / columns)
-    const w = primary ? (contentWidth - gap) / 2 : detailWidths[detailIndex]
-    const x = margin + (primary ? index * (w + gap)
-      : detailWidths.slice(row * columns, detailIndex).reduce((sum, value) => sum + value + gap, 0))
-    const y = primary ? 363 : photosEnd + row * detailHeight
-    const h = primary ? 1230 : 452
-    const photo = await renderPhoto(draft, proof, modeled, assets, w, false, w / h)
-    const blank = isSleeve(proof.view) && !draft.layers.some(layer => layer.view === proof.view)
-    drawPanel(ctx, photo, proof, blank ? ['Sem estampa'] : [], x, y, w, h, 53)
+  // Tall front/back photographs and a close-up rail. Match the reference's
+  // framing instead of fitting portrait subjects inside wide landscape boxes.
+  const railWidth = 920
+  const mainWidth = (contentWidth - railWidth - gap * 2) / 2
+  for (const [index, proof] of main.entries()) {
+    const photo = await renderPhoto(draft, proof, modeled, assets, mainWidth, false, mainWidth / photoHeight)
+    drawPanel(ctx, photo, proof, [], margin + index * (mainWidth + gap), photoTop, mainWidth, photoHeight, 46)
   }
+  const filled = details.filter(proof => !isSleeve(proof.view) || draft.layers.some(layer => layer.view === proof.view))
+  filled.sort((a, b) => (a.detail && a.detail !== 'collar' ? 0 : isSleeve(a.view) ? 1 : 2) - (b.detail && b.detail !== 'collar' ? 0 : isSleeve(b.view) ? 1 : 2))
+  const empty = details.filter(proof => isSleeve(proof.view) && !draft.layers.some(layer => layer.view === proof.view))
+  const railX = margin + 2 * (mainWidth + gap)
+  const emptyHeight = empty.length * 68
+  const tileHeight = (photoHeight + 30 - emptyHeight - Math.max(0, filled.length - 1) * 24) / Math.max(1, filled.length)
+  for (const [index, proof] of filled.entries()) {
+    const h = tileHeight - 30
+    const photo = await renderPhoto(draft, proof, modeled, assets, railWidth, false, railWidth / h)
+    drawPanel(ctx, photo, proof, [], railX, photoTop + index * (tileHeight + 24), railWidth, h, 40)
+  }
+  ctx.fillStyle = '#516578'
+  ctx.font = '36px sans-serif'
+  empty.forEach((proof, index) => ctx.fillText(`${VIEWS[proof.view]} · Sem estampa`, railX, photoSectionEnd - emptyHeight + 48 + index * 68, railWidth))
 
   const swatches: [string, string][] = [['Corpo', colors.body], ['Gola', colors.collar], ['Manga esq.', colors.left], ['Manga dir.', colors.right]]
   if (draft.garment === 'polo') {
@@ -310,7 +310,7 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   }
   for (const [index, [label, hex]] of swatches.entries()) {
     const x = margin + index * Math.floor(contentWidth / swatches.length)
-    const y = photoSectionEnd + 18
+    const y = photoSectionEnd + 55
     ctx.fillStyle = hex
     ctx.fillRect(x, y, 53, 53)
     ctx.strokeStyle = '#9da7ad'
@@ -354,7 +354,7 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   })
   ctx.fillStyle = '#516578'
   ctx.font = '36px sans-serif'
-  ctx.fillText(modeled && studioProduct(draft) === 'polo' ? 'Simulação com modelo · Base de polo genérica, modelagem feminina pendente' : 'Simulação de aplicação · Cor e caimento sujeitos à referência da peça', margin, height - 45)
+  ctx.fillText(modeled && studioProduct(draft) === 'polo' ? 'Simulação com modelo · Base de polo genérica, modelagem feminina pendente' : 'Simulação de aplicação · Laterais ilustrativas · Calibração física da peça pendente', margin, height - 45)
   return { png: await canvasToBlob(canvas), width, height, audience }
 }
 

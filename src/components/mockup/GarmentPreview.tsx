@@ -1,7 +1,9 @@
-import { useId } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { sleeveColorAssets, sleeveColors, sleeveToneKey } from './sleeveAssets'
 import type { Draft, Layer } from './draft'
 import { layerBounds } from './artwork'
 import { expandFrame } from './proofLayout'
+import { torsoProjection, wornBody, sleevePhotoPath, frameWithPaper, guideCenter } from './physicalScene'
 import { ArtworkEditor, ArtworkMarkers, ArtworkPaint, type ArtworkControls } from './ArtworkPreview'
 import { GARMENTS, isSleeve, panelFor, PHOTO_HEIGHT, PHOTO_URL, PHOTO_WIDTH, sizeFor, VIEWS, type Rect, type View } from './garments'
 import { photoPaths, projectionTransform, STUDIO_HEIGHT, STUDIO_WIDTH, studioPhotoScene, type PhotoAssets, type PhotoDetail, type PrintProjection } from './studioPhotos'
@@ -16,12 +18,66 @@ interface PreviewProps extends ArtworkControls {
   aspect?: number
 }
 
+function SideSleevePreview({ draft, view, assets, aspect, numbered, ...controls }: PreviewProps) {
+  const id = useId().replace(/[^\w-]/g, '')
+  const polo = draft.garment === 'polo'
+  const colors = draft.colors[draft.garment]
+  const side = view === 'right' ? 'right' : 'left'
+  const path = sleevePhotoPath(draft)
+  const photo = assets?.[path] ?? path
+  const [localAssets, setLocalAssets] = useState<PhotoAssets>({})
+  const [photoError, setPhotoError] = useState(false)
+  const colorKey = sleeveColors(draft).join(',')
+  useEffect(() => {
+    if (assets) return
+    let alive = true
+    setPhotoError(false)
+    sleeveColorAssets(path, colorKey.split(',')).then(value => { if (alive) setLocalAssets(value) }, () => { if (alive) setPhotoError(true) })
+    return () => { alive = false }
+  }, [assets, path, colorKey])
+  const toned = (color: string) => assets?.[sleeveToneKey(path, color)] ?? localAssets[sleeveToneKey(path, color)] ?? photo
+  const measures = draft.sizes[draft.garment]
+  const size = sizeFor(measures, view)
+  const scale = 820 / measures.sleeve
+  const center = side === 'left' ? 450 : 550
+  const x = center - size.w * scale / 2
+  const y = 845 - (measures.sleeveHemGap ?? 1.5) * scale - size.h * scale
+  const transform = `translate(${x} ${y}) scale(${scale})`
+  const frame = frameWithPaper(expandFrame({ x: 60, y: 90, w: 880, h: 885 }, aspect), controls.paper, controls.guides, guideCenter(draft.layers, controls.selected, measures, view), (px, py) => ({ x: x + px * scale, y: y + py * scale }))
+  const image = { x: 0, y: 0, w: 1000, h: 1000 }
+  const sleeveMask = polo ? 'M0 0H520Q810 110 810 370Q800 610 698 868L690 972H0Z' : 'M0 0H530Q740 55 780 230Q790 530 780 951H0Z'
+  const cuff = 'M110 848Q420 777 700 858L686 964Q425 917 125 969Z'
+  const mirrored = side === 'right' ? 'translate(1000 0) scale(-1 1)' : undefined
+  const layers = draft.layers.filter(layer => layer.view === view)
+  return <SvgFrame id={id} frame={frame} label={`${VIEWS[view]} · vista lateral externa`}>
+    <defs>
+      <clipPath id={`${id}-sleeve-mask`}><path d={sleeveMask} /></clipPath>
+      <clipPath id={`${id}-cuff-mask`}><path d={cuff} /></clipPath>
+      <clipPath id={`${id}-piping-mask`}><path d="M119 908Q417 836 690 911" fill="none" stroke="#fff" strokeWidth="10" /></clipPath>
+      <clipPath id={`${id}-print-mask`}><path d={polo ? 'M165 330Q260 183 640 195Q785 355 710 782Q431 735 145 805Z' : 'M145 260Q250 88 650 150Q765 250 765 830Q445 805 115 845Z'} transform={mirrored} /></clipPath>
+      <InkLighting id={`${id}-ink`} photo={photo} frame={frame} image={image} />
+    </defs>
+    <g transform={mirrored}>
+      <image href={toned(colors.body)} width="1000" height="1000" />
+      <g clipPath={`url(#${id}-sleeve-mask)`}><image href={toned(colors[side])} width="1000" height="1000" /></g>
+      {polo && <>
+        <g clipPath={`url(#${id}-cuff-mask)`}><image href={toned(draft.colors.polo.cuffs ?? draft.colors.polo.trim ?? colors.collar)} width="1000" height="1000" /></g>
+        <g clipPath={`url(#${id}-piping-mask)`}><image href={toned(draft.colors.polo.trim ?? colors.collar)} width="1000" height="1000" /></g>
+      </>}
+    </g>
+    <g clipPath={`url(#${id}-print-mask)`}><ArtworkPaint layers={layers} transform={transform} inkFilter={`url(#${id}-ink)`} /></g>
+    {photoError && <text x="150" y="70" fontSize="24" fill="#b42318">Falha ao carregar a cor. Reabra esta vista.</text>}
+    <ArtworkEditor {...controls} layerItems={layers} view={view} draft={draft} transform={transform} />
+    {numbered && <ArtworkMarkers layers={layers} frame={frame} project={(px, py) => ({ x: x + px * scale, y: y + py * scale })} />}
+  </SvgFrame>
+}
+
 function toneMatrix(hex: string) {
   // A neutral fabric photo retains the variation in its fibers, even in navy.
   const color = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
   const rows = color.map(channel => {
-    const slope = .23 + .31 * channel
-    const referenceLight = .9 - .075 * channel
+    const slope = .10 + .58 * channel
+    const referenceLight = .72
     return `${slope * .2126} ${slope * .7152} ${slope * .0722} 0 ${channel * .93 - slope * referenceLight}`
   })
   return rows.join(' ') + ' 0 0 0 1 0'
@@ -29,7 +85,7 @@ function toneMatrix(hex: string) {
 
 function Tint({ id, color }: { id: string; color: string }) {
   return <filter id={id} colorInterpolationFilters="sRGB">
-    <feColorMatrix type="matrix" values={toneMatrix(color)} />
+    <feColorMatrix in="SourceGraphic" type="matrix" values={toneMatrix(color)} />
   </filter>
 }
 
@@ -71,7 +127,7 @@ function labelFor(draft: Draft, view: View, detail?: PhotoDetail) {
 function studioPoint(projection: PrintProjection, draft: Draft, x: number, y: number) {
   const size = sizeFor(draft.sizes[draft.garment], projection.view)
   const dx = (x - size.w / 2) * projection.scale
-  const dy = (y - size.h / 2) * projection.scale
+  const dy = (y - size.h / 2) * (projection.scaleY ?? projection.scale)
   const angle = projection.angle * Math.PI / 180
   return { x: projection.x + dx * Math.cos(angle) - dy * Math.sin(angle), y: projection.y + dx * Math.sin(angle) + dy * Math.cos(angle) }
 }
@@ -88,7 +144,8 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
   const id = useId().replace(/[^\w-]/g, '')
   const { garment, layers } = draft
   const colors = draft.colors[garment]
-  const { panel, image, frame, active, other, face } = studioPhotoScene(draft, view, detail, aspect)
+  const { panel, image, frame: photoFrame, active, other, face } = studioPhotoScene(draft, view, detail, aspect)
+  const frame = frameWithPaper(photoFrame, controls.paper, controls.guides, guideCenter(layers, controls.selected, draft.sizes[garment], view), (x, y) => studioPoint(active, draft, x, y))
   const paths = photoPaths(draft, view)
   const photo = assets?.[paths.photo] ?? paths.photo
   const trim = paths.trim ? assets?.[paths.trim] ?? paths.trim : undefined
@@ -154,7 +211,7 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   const panel = panelFor(garment, face)
   const photo = assets?.[PHOTO_URL] ?? PHOTO_URL
   const image = { x: -GARMENTS[garment].column * PHOTO_WIDTH, y: front ? 0 : -PHOTO_HEIGHT, w: 1254, h: 1254 }
-  let frame = aspect ? { x: 0, y: 9, w: 418, h: garment === 'baby' ? 490 : 554 } : { x: 0, y: 0, w: 418, h: 620 }
+  let frame = aspect ? { x: 12, y: 32, w: 394, h: garment === 'baby' ? 463 : 502 } : { x: 0, y: 24, w: 418, h: garment === 'baby' ? 490 : 530 }
   const poloTrim = garment === 'polo' ? draft.colors.polo.trim ?? colors.collar : undefined
   const parts = [
     { path: panel.body, color: colors.body },
@@ -172,7 +229,9 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
     { view: front ? 'left' : 'right', box: panel.rightSleeve, mask: panel.screenRight, angle: -13 },
   ] as const
   const sleeve = sleeves.find(part => part.view === view)
-  const p = project(sleeve?.box ?? panel.area, view)
+  const body = wornBody(garment, front)
+  const torso = torsoProjection(profile, face, body, front ? (garment === 'baby' ? 130 : garment === 'polo' ? 88 : 109) : (garment === 'baby' ? 76 : 62))
+  const p = sleeve ? { ...project(sleeve.box, view), sx: project(sleeve.box, view).scale, sy: project(sleeve.box, view).scale } : torso
   const sleeveTransform = (part: typeof sleeves[number]) => {
     const box = part.box
     const pos = project(box, part.view)
@@ -188,19 +247,18 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   } else if (detail) {
     const bounds = layers.filter(layer => layer.view === 'front' && (typeof detail !== 'object' || layer.id === detail.layerId)).map(layerBounds)
     if (bounds.length) {
-      const x = Math.max(0, p.x + p.scale * Math.min(...bounds.map(box => box.x)) - 23)
-      const y = Math.max(0, p.y + p.scale * Math.min(...bounds.map(box => box.y)) - 23)
-      const right = Math.min(418, p.x + p.scale * Math.max(...bounds.map(box => box.x + box.w)) + 23)
-      const bottom = Math.min(620, p.y + p.scale * Math.max(...bounds.map(box => box.y + box.h)) + 23)
+      const x = Math.max(0, p.x + p.sx * Math.min(...bounds.map(box => box.x)) - 23)
+      const y = Math.max(0, p.y + p.sy * Math.min(...bounds.map(box => box.y)) - 23)
+      const right = Math.min(418, p.x + p.sx * Math.max(...bounds.map(box => box.x + box.w)) + 23)
+      const bottom = Math.min(620, p.y + p.sy * Math.max(...bounds.map(box => box.y + box.h)) + 23)
       if (right - x > 18 && bottom - y > 18) frame = { x, y, w: right - x, h: bottom - y }
     }
   }
-  frame = expandFrame(frame, aspect)
+  frame = frameWithPaper(expandFrame(frame, aspect), controls.paper, controls.guides, guideCenter(layers, controls.selected, profile, view), (x, y) => ({ x: p.x + x * p.sx, y: p.y + y * p.sy }))
   const inkFilter = `url(#${id}-ink)`
   const layerItems = layers.filter(layer => layer.view === view)
-  const transform = sleeve ? sleeveTransform(sleeve) : `translate(${p.x} ${p.y}) scale(${p.scale})`
-  const torso = project(panel.area, face)
-  const torsoTransform = `translate(${torso.x} ${torso.y}) scale(${torso.scale})`
+  const transform = sleeve ? sleeveTransform(sleeve) : torso.transform
+  const torsoTransform = torso.transform
 
   return <SvgFrame id={id} frame={frame} label={labelFor(draft, view, detail)}>
     <defs>
@@ -247,10 +305,11 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
       <ArtworkPaint layers={layers.filter(layer => layer.view === face)} transform={torsoTransform} inkFilter={inkFilter} />
     </g>
     <ArtworkEditor {...controls} layerItems={layerItems} view={view} draft={draft} transform={transform} />
-    {numbered && <ArtworkMarkers layers={layerItems} frame={frame} project={(x, y) => ({ x: p.x + x * p.scale, y: p.y + y * p.scale })} />}
+    {numbered && <ArtworkMarkers layers={layerItems} frame={frame} project={(x, y) => ({ x: p.x + x * p.sx, y: p.y + y * p.sy })} />}
   </SvgFrame>
 }
 
 export function GarmentPreview(props: PreviewProps) {
+  if (isSleeve(props.view)) return <SideSleevePreview {...props} />
   return props.modeled ? <WornPreview {...props} /> : <StudioPreview {...props} />
 }

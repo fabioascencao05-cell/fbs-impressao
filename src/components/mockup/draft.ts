@@ -1,4 +1,5 @@
 import { DEFAULT_COLORS, GARMENTS, type Colors, type Garment, type Measurements, type PoloColors, type View } from './garments'
+import type { PaperGuide } from './physicalScene'
 
 export const FONT_LABELS = { inter: 'Inter', archivo: 'Archivo Black', playfair: 'Playfair Display' } as const
 export type Font = keyof typeof FONT_LABELS
@@ -17,6 +18,10 @@ export interface Layer {
   artwork: string
   pixels?: number
   rasterInSvg?: boolean
+  originalArtwork?: string
+  originalPixels?: number
+  trimAlpha?: number
+  trimWarning?: string
   text?: { value: string; font: Font; color: string; alignment?: TextAlignment; lineSpacing?: number }
 }
 
@@ -27,6 +32,7 @@ export interface Draft {
   updatedAt?: number
   garment: Garment
   modeled?: boolean
+  paperGuide?: PaperGuide
   poloFit?: 'regular' | 'fitted'
   sizes: Record<Garment, Measurements>
   colors: Record<Garment, Colors> & { polo: PoloColors }
@@ -68,7 +74,11 @@ export async function readLocalProject<T>(key: string) {
   }
 }
 
-export async function saveDraft(draft: Draft) { return saveLocalProject('active', draft) }
+let pendingSave: Promise<void> = Promise.resolve()
+export function saveDraft(draft: Draft) {
+  pendingSave = pendingSave.catch(() => undefined).then(() => saveLocalProject('active', draft))
+  return pendingSave
+}
 
 export async function saveLocalProject<T>(key: string, draft: T) {
   const db = await openDrafts()

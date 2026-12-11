@@ -3,10 +3,12 @@ import type { PointerEvent } from 'react'
 import { artUrl, layerBounds } from './artwork'
 import type { Draft, Layer } from './draft'
 import { POLO_PLACKET, sizeFor, type Rect, type View } from './garments'
+import { paperSize, type PaperGuide } from './physicalScene'
 
 export interface ArtworkControls {
   selected?: string
   guides?: boolean
+  paper?: PaperGuide
   onPointerDown?: (event: PointerEvent<SVGElement>, layer: Layer, handle?: boolean) => void
 }
 
@@ -28,11 +30,19 @@ export function ArtworkPaint({ layers, transform, inkFilter }: { layers: Layer[]
   </g>
 }
 
-export function ArtworkEditor({ layerItems, view, draft, transform, selected, guides, onPointerDown }: ArtworkControls & {
+export function ArtworkEditor({ layerItems, view, draft, transform, selected, guides, paper, onPointerDown }: ArtworkControls & {
   layerItems: Layer[]; view: View; draft: Draft; transform: string
 }) {
   const size = sizeFor(draft.sizes[draft.garment], view)
+  const sheet = paper ? paperSize(paper) : undefined
+  const target = layerItems.find(layer => layer.id === selected)
+  const sheetX = (target?.x ?? size.w / 2) - (sheet?.w ?? 0) / 2
+  const sheetY = (target?.y ?? size.h / 2) - (sheet?.h ?? 0) / 2
   return <g transform={transform} data-print-area={view}>
+    {guides && sheet && paper && <g data-paper={paper.format} data-width-cm={sheet.w} data-height-cm={sheet.h} pointerEvents="none">
+      <rect x={sheetX} y={sheetY} width={sheet.w} height={sheet.h} fill="#fff" fillOpacity=".12" stroke="#0784bc" strokeWidth=".16" strokeDasharray=".7 .35" />
+      <text x={sheetX + .5} y={sheetY + 1.1} fill="#00608e" stroke="#fff" strokeWidth=".07" paintOrder="stroke" fontSize=".9" fontFamily="sans-serif">{paper.format} · {sheet.w} × {sheet.h} cm</text>
+    </g>}
     {guides && <g fill="none" stroke="#747988" strokeWidth=".17" opacity=".8" strokeDasharray=".6 .6" pointerEvents="none">
       <rect x="0" y="0" width={size.w} height={size.h} rx=".35" />
       <path d={`M${size.w / 2} 0 V${size.h}`} />

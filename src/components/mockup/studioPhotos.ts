@@ -1,11 +1,11 @@
 import { layerBounds } from './artwork'
 import { expandFrame } from './proofLayout'
+import { torsoProjection } from './physicalScene'
 import type { Draft } from './draft'
 import { chartSize, isSleeve, sizeFor, type Garment, type Rect, type View } from './garments'
 
 export const STUDIO_WIDTH = 450
 export const STUDIO_HEIGHT = 600
-export const STUDIO_PIXELS_PER_CM = 6
 export type PhotoDetail = 'chest' | 'collar' | { layerId: string; label: string }
 type StudioProduct = Garment | 'polo-male'
 type TorsoView = 'front' | 'back'
@@ -101,6 +101,7 @@ export interface PrintProjection {
   x: number
   y: number
   scale: number
+  scaleY?: number
   angle: number
 }
 
@@ -110,12 +111,12 @@ export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail,
   const panels = PANELS[studioProduct(draft)]
   const panel = panels[face]
   const measurements = draft.sizes[garment]
-  const width = measurements.width * STUDIO_PIXELS_PER_CM
-  const height = measurements.height * STUDIO_PIXELS_PER_CM
-  const sx = width / panel.body.w
-  const sy = height / panel.body.h
-  const image = { x: -panel.body.x * sx, y: -panel.body.y * sy, w: STUDIO_WIDTH * sx, h: STUDIO_HEIGHT * sy }
-  const map = (r: Rect): Rect => ({ x: image.x + r.x * sx, y: image.y + r.y * sy, w: r.w * sx, h: r.h * sy })
+  // Never stretch the source photo to the grade's width/height ratio.
+  // Project cm onto its landmarks instead, preserving the photographed cut.
+  const width = panel.body.w
+  const height = panel.body.h
+  const image = { x: 0, y: 0, w: STUDIO_WIDTH, h: STUDIO_HEIGHT }
+  const map = (r: Rect): Rect => r
 
   const sleeves = (['left', 'right'] as const).map((side): PrintProjection => {
     const sleeveView = face === 'back' ? side : side === 'left' ? 'right' : 'left'
@@ -124,22 +125,14 @@ export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail,
     const size = sizeFor(measurements, sleeveView)
     return { view: sleeveView, x: box.x + box.w / 2, y: box.y + box.h / 2, scale: Math.min(box.w / size.w, box.h / size.h), angle: zone.angle }
   })
-  const body = { view: face, x: width / 2, y: height * ((face === 'front' ? .135 : .085) + .83 / 2), scale: STUDIO_PIXELS_PER_CM, angle: 0 }
+  const area = sizeFor(measurements, face)
+  const neckY = (face === 'front' ? (garment === 'polo' ? 115 : garment === 'baby' ? 120 : 101) : garment === 'polo' ? 60 : 58)
+  const physical = torsoProjection(measurements, face, panel.body, neckY)
+  const body = { view: face, x: physical.x + area.w * physical.sx / 2, y: physical.y + area.h * physical.sy / 2, scale: physical.sx, scaleY: physical.sy, angle: 0 }
   const active = isSleeve(view) ? sleeves.find(sleeve => sleeve.view === view)! : body
   const other = [body, ...sleeves].filter(part => part !== active)
 
-  const margin = aspect ? 4 : 20
-  const rightOfBody = Math.max(...Object.values(panels).map(part => (STUDIO_WIDTH - part.body.x) / part.body.w)) * width
-  const leftOfBody = Math.min(...Object.values(panels).map(part => -part.body.x / part.body.w)) * width
-  const topOfBody = Math.min(...Object.values(panels).map(part => -part.body.y / part.body.h)) * height
-  const bottomOfBody = Math.max(...Object.values(panels).map(part => (STUDIO_HEIGHT - part.body.y) / part.body.h)) * height
-  let frame = { x: leftOfBody - margin, y: topOfBody - margin, w: rightOfBody - leftOfBody + margin * 2, h: bottomOfBody - topOfBody + margin * 2 }
-  if (aspect) {
-    // Shared bounds for the front and back of a given cut.
-    const top = topOfBody + height * (garment === 'polo' ? .008 : .055)
-    const bottom = bottomOfBody - height * (garment === 'polo' ? .008 : .048)
-    frame = { ...frame, y: top - height * .055, h: bottom - top + height * .11 }
-  }
+  let frame = { x: 0, y: 0, w: STUDIO_WIDTH, h: STUDIO_HEIGHT }
   if (isSleeve(view)) {
     const leftSide = view === 'right'
     const printed = panel[leftSide ? 'left' : 'right'].print
@@ -147,16 +140,16 @@ export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail,
       { x: leftSide ? 0 : printed.x - 32, y: Math.max(45, printed.y - 42), w: leftSide ? printed.x + printed.w + 32 : STUDIO_WIDTH - printed.x + 32, h: printed.h + 92 }
     frame = map(zoom)
   } else if (detail === 'collar') {
-    frame = { x: width * .16, y: -12, w: width * .68, h: height * .37 }
+    frame = { x: panel.body.x + width * .12, y: Math.max(0, panel.body.y - 12), w: width * .76, h: height * .29 }
   } else if (detail) {
     const bounds = layers.filter(layer => layer.view === 'front' && (typeof detail !== 'object' || layer.id === detail.layerId)).map(layerBounds)
     const size = sizeFor(measurements, 'front')
     const left = body.x - size.w / 2 * body.scale
-    const top = body.y - size.h / 2 * body.scale
+    const top = body.y - size.h / 2 * body.scaleY
     const x = Math.min(...bounds.map(box => left + box.x * body.scale))
-    const y = Math.min(...bounds.map(box => top + box.y * body.scale))
+    const y = Math.min(...bounds.map(box => top + box.y * body.scaleY))
     const right = Math.max(...bounds.map(box => left + (box.x + box.w) * body.scale))
-    const bottom = Math.max(...bounds.map(box => top + (box.y + box.h) * body.scale))
+    const bottom = Math.max(...bounds.map(box => top + (box.y + box.h) * body.scaleY))
     if (bounds.length) {
       const w = Math.max(right - x + 33, width * .39)
       const h = Math.max(bottom - y + 31, width * .33)
@@ -168,5 +161,5 @@ export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail,
 
 export function projectionTransform(projection: PrintProjection, draft: Draft) {
   const dims = sizeFor(draft.sizes[draft.garment], projection.view)
-  return `translate(${projection.x} ${projection.y}) rotate(${projection.angle}) scale(${projection.scale}) translate(${-dims.w / 2} ${-dims.h / 2})`
+  return `translate(${projection.x} ${projection.y}) rotate(${projection.angle}) scale(${projection.scale} ${projection.scaleY ?? projection.scale}) translate(${-dims.w / 2} ${-dims.h / 2})`
 }

@@ -74,7 +74,7 @@ function svgWithBounds(content: string, box: Rect) {
   return `<svg xmlns="${SVG_NS}" width="${box.w}" height="${box.h}" viewBox="${box.x} ${box.y} ${box.w} ${box.h}">${content}</svg>`
 }
 
-export async function importArtwork(original: File): Promise<Pick<Layer, 'name' | 'artwork' | 'ratio' | 'pixels' | 'rasterInSvg'>> {
+export async function importArtwork(original: File): Promise<Pick<Layer, 'name' | 'artwork' | 'ratio' | 'pixels' | 'rasterInSvg' | 'trimWarning'>> {
   if (original.size > 20_000_000) throw new Error('Use uma arte de até 20 MB por camada.')
   const extension = original.name.split('.').pop()?.toLowerCase()
   const typeFromName = extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg'
@@ -99,6 +99,7 @@ export async function importArtwork(original: File): Promise<Pick<Layer, 'name' 
     ? new File([new XMLSerializer().serializeToString(vector)], original.name, { type: 'image/svg+xml' })
     : new File([original], original.name, { type: rasterType })
   const box = await computeContentBox(file)
+  if (box.scanFailed) throw new Error('Não foi possível medir a área visível. Abra a arte no Studio e confira a transparência antes de importar.')
   if (box.empty || box.widthPx <= 0 || box.heightPx <= 0) throw new Error('A imagem está sem área visível.')
   const inner = vector
     ? new XMLSerializer().serializeToString(vector)
@@ -111,6 +112,32 @@ export async function importArtwork(original: File): Promise<Pick<Layer, 'name' 
     ratio,
     pixels: isSvg ? undefined : box.widthPx,
     rasterInSvg: vector?.querySelector('image, feImage') != null,
+    trimWarning: !vector && fillsViewport ? 'A imagem ocupa todo o quadro. Se houver fundo opaco, remova-o no Studio; ele também entra na medida.' : undefined,
+  }
+}
+
+// Reframe the original wrapper without resampling or regenerating customer art.
+// Repeated changes always start at the same source, never at a previous crop.
+export async function reframeArtwork(layer: Layer, alphaThreshold = 0): Promise<Partial<Layer>> {
+  const source = layer.originalArtwork ?? layer.artwork
+  const file = new File([source], 'original.svg', { type: 'image/svg+xml' })
+  const box = await computeContentBox(file, alphaThreshold)
+  if (box.scanFailed || box.empty) throw new Error('Não foi possível identificar a área visível neste limite. Preserve todos os pixels ou confira a imagem no Studio.')
+  const root = parseSvg(source)
+  const vb = root.getAttribute('viewBox')?.split(/[\s,]+/).map(Number)
+  if (!vb || vb.length !== 4) throw new Error('A origem desta arte precisa ser reimportada para medir o recorte.')
+  const x = vb[0] + box.xPx / box.naturalWidthPx * vb[2]
+  const y = vb[1] + box.yPx / box.naturalHeightPx * vb[3]
+  const w = box.widthPx / box.naturalWidthPx * vb[2]
+  const h = box.heightPx / box.naturalHeightPx * vb[3]
+  root.setAttribute('viewBox', `${x} ${y} ${w} ${h}`)
+  root.setAttribute('width', String(w))
+  root.setAttribute('height', String(h))
+  const originalPixels = layer.originalPixels ?? layer.pixels
+  return { artwork: new XMLSerializer().serializeToString(root), ratio: h / w,
+    originalArtwork: source, originalPixels, trimAlpha: alphaThreshold,
+    pixels: originalPixels === undefined ? undefined : originalPixels * box.widthPx / box.naturalWidthPx,
+    trimWarning: alphaThreshold > 0 ? 'Recorte por opacidade aplicado às bordas. Confira detalhes finos; o arquivo original está preservado.' : undefined,
   }
 }
 

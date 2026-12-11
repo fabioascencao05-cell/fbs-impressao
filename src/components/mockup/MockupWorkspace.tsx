@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
-import { ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, vectorText } from './artwork'
+import { ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
+import { fitToPaper, paperSize } from './physicalScene'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, VIEW_KEYS, VIEWS, type Garment, type View } from './garments'
 import type { renderApproval } from './downloads'
@@ -80,9 +81,11 @@ export default function MockupWorkspace() {
   const hasQueuedTransfer = useGangSheetStore(state => state.images.some(item => item.transferGroup === transferGroup))
   const [loaded, setLoaded] = useState(false)
   const [storageFailed, setStorageFailed] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [view, setView] = useState<View>('front')
   const modeled = draft.modeled ?? false
-  const [guides, setGuides] = useState(false)
+  const [guides, setGuides] = useState(true)
+  const paper = draft.paperGuide ?? { format: 'A4' as const, landscape: false }
   const [activeId, setActiveId] = useState<string>()
   const [colorPart, setColorPart] = useState<keyof typeof COLOR_LABELS>('all')
   const [textValue, setTextValue] = useState('')
@@ -197,9 +200,19 @@ export default function MockupWorkspace() {
   useEffect(() => {
     if (!loaded) return
     latestDraft.current = draft
-    const timer = window.setTimeout(() => { void saveDraft(draft).then(() => setStorageFailed(false), () => setStorageFailed(true)) }, 250)
-    return () => window.clearTimeout(timer)
+    if (drag.current) return
+    setSaving(true)
+    void saveDraft(draft).then(() => {
+      if (latestDraft.current === draft) { setStorageFailed(false); setSaving(false) }
+    }, () => { if (latestDraft.current === draft) { setStorageFailed(true); setSaving(false) } })
   }, [draft, loaded])
+
+  useEffect(() => {
+    if (!saving) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [saving])
 
   useEffect(() => () => {
     if (latestDraft.current) void saveDraft(latestDraft.current).catch(() => undefined)
@@ -476,7 +489,8 @@ export default function MockupWorkspace() {
                   layers: draft.layers.map(layer => {
                     const before = sizeFor(measurements, layer.view)
                     const after = sizeFor({ ...measurements, width: size[0], height: size[1] }, layer.view)
-                    return { ...layer, x: layer.x * after.w / before.w, y: layer.y * after.h / before.h,
+                    return { ...layer, x: scaleWithSize ? layer.x * after.w / before.w : layer.x + (after.w - before.w) / 2,
+                      y: scaleWithSize ? layer.y * after.h / before.h : layer.y,
                       width: scaleWithSize ? layer.width * Math.min(after.w / before.w, after.h / before.h) : layer.width }
                   }),
                 })
@@ -570,6 +584,7 @@ export default function MockupWorkspace() {
         </aside>
 
         <section className="mockup-stage">
+          <span className="mockup-save-state" role="status">{!loaded ? 'Carregando projeto…' : storageFailed ? 'Falha ao salvar neste navegador' : saving ? 'Salvando projeto…' : 'Salvo neste navegador'}</span>
           <div className="mockup-stage-bar">
             <div className="mockup-mode" aria-label="Tipo de prévia">
               <button type="button" aria-pressed={!modeled} onClick={() => commit({ ...draft, modeled: false })}><Shirt size={15} /> Estúdio</button>
@@ -590,8 +605,16 @@ export default function MockupWorkspace() {
             onDragOver={event => { event.preventDefault(); setDraggingOver(true) }}
             onDragLeave={() => setDraggingOver(false)}
             onDrop={event => { event.preventDefault(); setDraggingOver(false); addImagesToBatch(Array.from(event.dataTransfer.files)) }}>
-            <GarmentPreview draft={draft} view={view} modeled={modeled} selected={activeId} guides={guides} onPointerDown={startDrag} />
+            <GarmentPreview draft={draft} view={view} modeled={modeled} selected={activeId} guides={guides} paper={paper} onPointerDown={startDrag} />
             {busy && <div className="mockup-loading" role="status">{busy}</div>}
+          </div>
+          <div className="mockup-paper-controls">
+            <label>Guia de tamanho <select aria-label="Guia de tamanho" value={paper.format} onChange={event => commit({ ...draft, paperGuide: { ...paper, format: event.target.value as 'A4' | 'A3' } })}><option value="A4">A4 · 21 × 29,7 cm</option><option value="A3">A3 · 29,7 × 42 cm</option></select></label>
+            <label><input type="checkbox" checked={paper.landscape} onChange={event => commit({ ...draft, paperGuide: { ...paper, landscape: event.target.checked } })} /> Paisagem</label>
+            <button type="button" disabled={!selected} onClick={() => {
+              if (selected) patchLayer({ width: fitToPaper(selected.ratio, paper) })
+            }}>Ajustar arte à {paper.format}</button>
+            <small>A guia acompanha a seleção. Escolher a folha não redimensiona a arte. {fmt(paperSize(paper).w)} × {fmt(paperSize(paper).h)} cm.</small>
           </div>
           <footer className="mockup-stage-footer">
             {modeled && draft.garment === 'polo' && (draft.poloFit === 'fitted' || chartSize('polo', measurements)?.startsWith('Feminina')) &&
@@ -599,6 +622,7 @@ export default function MockupWorkspace() {
             <span>Área de aplicação {fmt(dimensions.w)} × {fmt(dimensions.h)} cm</span>
             <label><input type="checkbox" checked={guides} onChange={event => setGuides(event.target.checked)} /> Guias</label>
           </footer>
+          <p className="mockup-calibration-note">Projeção fotográfica estimada. As medidas em cm pertencem à arte plana; a calibração final exige referências da peça FBS.{isSleeve(view) ? ' Detalhe lateral simulado, sem alterar a matriz.' : ''}</p>
         </section>
 
         <aside className="mockup-controls">
@@ -620,6 +644,7 @@ export default function MockupWorkspace() {
           </Card>
 
           {selected && <Card key={selected.id} title="Medida e posição">
+            <p>Medidas da área visível da arte, sem margens transparentes. Branco e preto também contam como impressão.</p>
             <label className="mockup-field"><span>Local da arte</span>
               <select value={view} onChange={event => {
                 const face = event.target.value as View
@@ -636,6 +661,15 @@ export default function MockupWorkspace() {
               <NumberField title="Centro Y (cm)" min={-150} value={selected.y} onChange={y => patchLayer({ y })} />
               <NumberField title="Rotação (°)" min={-360} max={360} value={selected.angle} onChange={angle => patchLayer({ angle })} />
             </div>
+            {!selected.text && <>
+              <label className="mockup-field"><span>Limite do recorte visível</span><select aria-label="Limite do recorte visível" value={selected.trimAlpha ?? 0} onChange={event => {
+                const alpha = Number(event.target.value)
+                void action('Conferindo área visível…', async () => patchLayer(await reframeArtwork(selected, alpha)))
+              }}><option value="0">Preservar todos os pixels visíveis</option><option value="8">Ignorar resíduos abaixo de 3% nas bordas</option><option value="24">Ignorar resíduos abaixo de 9% nas bordas</option></select></label>
+              <Button variant="outline" size="sm" onClick={() => void action('Conferindo área visível…', async () => patchLayer(await reframeArtwork(selected, selected.trimAlpha ?? 0)))}>Recalcular área visível</Button>
+              <p>O recorte mantém a largura informada e recalcula a altura proporcional. O original é preservado; use Desfazer para voltar.</p>
+              {selected.trimWarning && <p className="mockup-warning">{selected.trimWarning}</p>}
+            </>}
             <div className="mockup-presets">
               <button type="button" onClick={() => placeAt('center')}>Centro</button>
               <button type="button" onClick={() => placeAt('top')}>{isSleeve(view) ? 'Topo' : view === 'back' ? 'Nuca' : 'Peito central'}</button>
