@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { fitToPaper, paperSize, torsoProjection } from './physicalScene'
+import { fitToPaper, paperSize, resizePlacement, torsoProjection } from './physicalScene'
 import { newDraft } from './draft'
+import { sizeFor } from './garments'
 import { studioPhotoScene } from './studioPhotos'
 
 describe('geometria física compartilhada', () => {
@@ -42,5 +43,20 @@ describe('geometria física compartilhada', () => {
   it('ajuste explícito à folha conserva proporção e limita ambos os eixos', () => {
     expect(fitToPaper(2, { format: 'A4', landscape: false })).toBe(14.85)
     expect(fitToPaper(.5, { format: 'A3', landscape: true })).toBe(42)
+    expect(fitToPaper(2, { format: 'A4', landscape: false }, 90)).toBeCloseTo(10.5)
+  })
+
+  it('preserva a medida e o deslocamento do eixo ao mudar de peça ou largura útil', () => {
+    const draft = newDraft()
+    const before = draft.sizes.basic
+    const targets = [draft.sizes.baby, { ...before, width: 60, sleeveWidth: 16 }]
+    for (const view of ['front', 'left'] as const) {
+      const layer = { id: 'a', name: 'arte', view, x: sizeFor(before, view).w / 2 + 2, y: 6, width: 9, angle: 15, ratio: .5, artwork: '' }
+      for (const next of targets) {
+        const moved = resizePlacement(layer, before, next, false)
+        expect(moved.x - sizeFor(next, view).w / 2).toBeCloseTo(2)
+        expect(moved).toMatchObject({ y: 6, width: 9, angle: 15 })
+      }
+    }
   })
 })

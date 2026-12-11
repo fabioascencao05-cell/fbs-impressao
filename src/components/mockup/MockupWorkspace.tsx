@@ -7,9 +7,9 @@ import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
-import { fitToPaper, paperSize } from './physicalScene'
+import { fitToPaper, paperSize, resizePlacement } from './physicalScene'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
-import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, VIEW_KEYS, VIEWS, type Garment, type View } from './garments'
+import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, VIEW_KEYS, VIEWS, type Garment, type Measurements, type View } from './garments'
 import type { renderApproval } from './downloads'
 import type { ProofAudience } from './proofLayout'
 import { GarmentPreview } from './GarmentPreview'
@@ -32,8 +32,9 @@ type Format = typeof ART_FORMATS[number][0]
 const DEFAULT_INK = '#202025'
 const fmt = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
 
-function NumberField({ title, value, onChange, min = 0.1, max = 150, integer = false, optional = false }: {
-  title: string; value: number | undefined; optional?: boolean; onChange: (value: number) => void; min?: number; max?: number; integer?: boolean
+function NumberField({ title, value, onChange, min = 0.1, max = 150, integer = false, placeholder, onClear }: {
+  title: string; value: number | undefined; onChange: (value: number) => void; min?: number; max?: number; integer?: boolean
+  placeholder?: string; onClear?: () => void
 }) {
   const [entry, setEntry] = useState<string | null>(null)
   const [invalid, setInvalid] = useState(false)
@@ -41,13 +42,17 @@ function NumberField({ title, value, onChange, min = 0.1, max = 150, integer = f
   const formatted = value === undefined ? '' : String(Math.round(value * 100) / 100)
   return <label className="mockup-field">
     <span>{title}</span>
-    <Input type="text" inputMode={integer ? 'numeric' : 'decimal'} aria-label={title} aria-invalid={invalid} aria-describedby={invalid ? detailId : undefined} value={entry ?? formatted} placeholder={optional ? 'A medir' : undefined}
+    <Input type="text" inputMode={integer ? 'numeric' : 'decimal'} aria-label={title} aria-invalid={invalid} aria-describedby={invalid ? detailId : undefined} value={entry ?? formatted} placeholder={placeholder}
       onChange={event => { setInvalid(false); setEntry(event.target.value) }}
       onBlur={() => {
         if (entry === null) return
         const normalized = entry.trim().replace(',', '.')
         const parsed = Number(normalized)
-        if (!normalized && value === undefined) { setEntry(null); return }
+        if (!normalized && onClear) {
+          if (value !== undefined) onClear()
+          setEntry(null)
+          return
+        }
         if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)
           || parsed < min || parsed > max || (integer && !Number.isInteger(parsed))) {
           setInvalid(true)
@@ -79,7 +84,8 @@ export default function MockupWorkspace() {
   const addImages = useGangSheetStore(state => state.addImages)
   const [draft, setDraft] = useState(newDraft)
   const transferGroup = `${draft.id}:${draft.garment}`
-  const hasQueuedTransfer = useGangSheetStore(state => state.images.some(item => item.transferGroup === transferGroup))
+  const projectGroups = Object.keys(GARMENTS).map(garment => `${draft.id}:${garment}`)
+  const hasQueuedTransfer = useGangSheetStore(state => state.images.some(item => item.transferGroup && projectGroups.includes(item.transferGroup)))
   const [loaded, setLoaded] = useState(false)
   const [storageFailed, setStorageFailed] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -164,6 +170,15 @@ export default function MockupWorkspace() {
   const commit = (next: Draft) => {
     remember(draft)
     setDraft({ ...next, revision: (draft.revision ?? 1) + 1, updatedAt: Date.now() })
+  }
+
+  function updateProfile(garment: Garment, next: Measurements, poloFit = draft.poloFit) {
+    commit({ ...draft, garment, poloFit, sizes: { ...draft.sizes, [garment]: next },
+      layers: draft.layers.map(layer => resizePlacement(layer, measurements, next, scaleWithSize)) })
+  }
+
+  function updateMeasurement(key: keyof Measurements, value: number | undefined) {
+    updateProfile(draft.garment, { ...measurements, [key]: value })
   }
 
   useEffect(() => {
@@ -316,11 +331,19 @@ export default function MockupWorkspace() {
     selectLayer(layers[0])
   }
 
-  function addText(update: boolean, after?: () => void) {
+  function addText(update: boolean, after?: () => void, relocate?: View) {
     void action('Preparando texto…', async () => {
       try {
         const result = await vectorText(textValue, font, ink, alignment, lineSpacing)
-        if (update) patchLayer(result)
+        if (update && selected) {
+          if (relocate) {
+            const area = sizeFor(measurements, relocate)
+            const moved = { ...selected, ...result, view: relocate }
+            const placed = { ...moved, ...guidedPosition(moved, area, draft.garment, area.w / 2, area.h / 3) }
+            patchLayer(placed)
+            applySelection(placed)
+          } else patchLayer(result)
+        }
         else addLayer(result, isSleeve(view) ? 8 : 14)
         setTextError('')
         after?.()
@@ -450,7 +473,7 @@ export default function MockupWorkspace() {
           transferFingerprint: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join(''),
         }
       }))
-      const { added } = await addImages([], prepared, transferGroup)
+      const { added } = await addImages([], prepared, projectGroups)
       if (added !== parts.length) throw new Error('O lote não entrou na fila. Confira as artes e as medidas antes de tentar novamente.')
       toast({ title: 'Artes na fila', description: added ? `${added * draft.quantity} estampas em ${added} vista(s). Confira a fila e otimize o encaixe.` : 'As estampas deste mockup saíram da fila.' })
       navigate('/montar')
@@ -475,7 +498,10 @@ export default function MockupWorkspace() {
           <Card title="Peça">
             <label className="mockup-field"><span>Nome do pedido</span><Input value={draft.title} maxLength={90} placeholder="Opcional" onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
             <label className="mockup-field"><span>Modelo de camiseta</span>
-              <select value={draft.garment} onChange={event => commit({ ...draft, garment: event.target.value as Garment })}>
+              <select value={draft.garment} onChange={event => {
+                const garment = event.target.value as Garment
+                updateProfile(garment, draft.sizes[garment])
+              }}>
                 {Object.entries(GARMENTS).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
               </select>
             </label>
@@ -483,18 +509,8 @@ export default function MockupWorkspace() {
               <select value={chartSize(draft.garment, measurements) ?? ''} onChange={event => {
                 const grade: Record<string, readonly [number, number]> = SIZE_CHART[draft.garment]
                 const size = grade[event.target.value]
-                if (size) commit({
-                  ...draft,
-                  ...(draft.garment === 'polo' ? { poloFit: event.target.value.startsWith('Feminina') ? 'fitted' : 'regular' } as const : {}),
-                  sizes: { ...draft.sizes, [draft.garment]: { ...measurements, width: size[0], height: size[1] } },
-                  layers: draft.layers.map(layer => {
-                    const before = sizeFor(measurements, layer.view)
-                    const after = sizeFor({ ...measurements, width: size[0], height: size[1] }, layer.view)
-                    return { ...layer, x: scaleWithSize ? layer.x * after.w / before.w : layer.x + (after.w - before.w) / 2,
-                      y: scaleWithSize ? layer.y * after.h / before.h : layer.y,
-                      width: scaleWithSize ? layer.width * Math.min(after.w / before.w, after.h / before.h) : layer.width }
-                  }),
-                })
+                const fit = draft.garment === 'polo' ? (event.target.value.startsWith('Feminina') ? 'fitted' : 'regular') : draft.poloFit
+                if (size) updateProfile(draft.garment, { ...measurements, width: size[0], height: size[1] }, fit)
               }}>
                 <option value="" disabled>Personalizado</option>
                 {Object.entries(SIZE_CHART[draft.garment]).map(([name,[w,h]]) => <option value={name} key={name}>{name} · {w} × {h} cm</option>)}
@@ -505,20 +521,23 @@ export default function MockupWorkspace() {
             <details className="mockup-details">
               <summary>Medidas de referência</summary>
               <div className="mockup-pair">
-                <NumberField title="Largura (cm)" min={20} max={110} value={measurements.width} onChange={width => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, width } } })} />
-                <NumberField title="Altura (cm)" min={25} value={measurements.height} onChange={height => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, height } } })} />
-                <NumberField title="Manga (cm)" min={8} max={45} value={measurements.sleeve} onChange={sleeve => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeve } } })} />
+                <NumberField title="Largura (cm)" min={20} max={110} value={measurements.width} onChange={width => updateMeasurement('width', width)} />
+                <NumberField title="Altura (cm)" min={25} value={measurements.height} onChange={height => updateMeasurement('height', height)} />
+                <NumberField title="Manga (cm)" min={8} max={45} value={measurements.sleeve} onChange={sleeve => updateMeasurement('sleeve', sleeve)} />
               </div>
               <div className="mockup-pair">
-                <NumberField title="Área útil da manga — largura (cm)" min={1} max={45} value={sizeFor(measurements, 'left').w} onChange={sleeveWidth => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeveWidth } } })} />
-                <NumberField title="Área útil da manga — altura (cm)" min={1} max={45} value={sizeFor(measurements, 'left').h} onChange={sleeveHeight => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeveHeight } } })} />
+                <NumberField title="Área útil da manga — largura (cm)" min={1} max={45} value={measurements.sleeveWidth}
+                  placeholder={`${fmt(sizeFor(measurements, 'left').w)} (estimativa)`} onChange={width => updateMeasurement('sleeveWidth', width)} onClear={() => updateMeasurement('sleeveWidth', undefined)} />
+                <NumberField title="Área útil da manga — altura (cm)" min={1} max={45} value={measurements.sleeveHeight}
+                  placeholder={`${fmt(sizeFor(measurements, 'left').h)} (estimativa)`} onChange={height => updateMeasurement('sleeveHeight', height)} onClear={() => updateMeasurement('sleeveHeight', undefined)} />
               </div>
-              <NumberField title="Margem da área até a barra da manga (cm)" min={0} max={20} value={measurements.sleeveHemGap} optional onChange={sleeveHemGap => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, sleeveHemGap } } })} />
+              <NumberField title="Margem da área até a barra da manga (cm)" min={0} max={20} value={measurements.sleeveHemGap} placeholder="A medir"
+                onChange={gap => updateMeasurement('sleeveHemGap', gap)} onClear={() => updateMeasurement('sleeveHemGap', undefined)} />
               {(['front', 'back'] as const).map(face => {
                 const key = face === 'front' ? 'frontNeckGap' : 'backNeckGap'
                 return <NumberField key={key} title={`${VIEWS[face]} — da borda inferior da gola à linha superior da guia (cm)`}
-                  min={-20} max={40} value={measurements[key]} optional
-                  onChange={value => commit({ ...draft, sizes: { ...draft.sizes, [draft.garment]: { ...measurements, [key]: value } } })} />
+                  min={-20} max={40} value={measurements[key]} placeholder="A medir"
+                  onChange={value => updateMeasurement(key, value)} onClear={() => updateMeasurement(key, undefined)} />
               })}
               <p>Cotas da gola pendentes até registrar a distância até o topo da guia. Use valor negativo se o topo da guia estiver acima da gola.</p>
               <p>Use a peça aberta. {measurements.sleeveWidth && measurements.sleeveHeight ? 'Área útil informada para as mangas.' : 'A área útil das mangas é estimada até você informar largura e altura medidas.'}</p>
@@ -580,6 +599,7 @@ export default function MockupWorkspace() {
               <NumberField title="Entrelinhas" min={0.8} max={3} value={lineSpacing} onChange={setLineSpacing} />
             </div>
             <Button variant="outline" className="w-full justify-start gap-2" disabled={!textValue.trim()} onClick={() => addText(!!editText)}><Type size={16} />{editText ? 'Atualizar texto' : 'Inserir texto'}</Button>
+            {selected && pendingText && <Button variant="ghost" size="sm" onClick={() => applySelection(selected)}>Restaurar texto salvo</Button>}
             {textError && <p role="alert">{textError}</p>}
           </Card>
         </aside>
@@ -620,7 +640,7 @@ export default function MockupWorkspace() {
             <label>Guia de tamanho <select aria-label="Guia de tamanho" value={paper.format} onChange={event => commit({ ...draft, paperGuide: { ...paper, format: event.target.value as 'A4' | 'A3' } })}><option value="A4">A4 · 21 × 29,7 cm</option><option value="A3">A3 · 29,7 × 42 cm</option></select></label>
             <label><input type="checkbox" checked={paper.landscape} onChange={event => commit({ ...draft, paperGuide: { ...paper, landscape: event.target.checked } })} /> Paisagem</label>
             <button type="button" disabled={!selected} onClick={() => {
-              if (selected) patchLayer({ width: fitToPaper(selected.ratio, paper) })
+              if (selected) patchLayer({ width: fitToPaper(selected.ratio, paper, selected.angle) })
             }}>Ajustar arte à {paper.format}</button>
             <small>A guia acompanha a seleção. Escolher a folha não redimensiona a arte. {fmt(paperSize(paper).w)} × {fmt(paperSize(paper).h)} cm.</small>
           </div>
@@ -641,7 +661,7 @@ export default function MockupWorkspace() {
               {layer.text ? <Type size={14} /> : <ImagePlus size={14} />}<span>{layer.name}</span>
             </button>)}
             {selected && <div className="mockup-inline">
-              <Button variant="ghost" size="sm" aria-label="Duplicar camada" onClick={() => {
+              <Button variant="ghost" size="sm" aria-label="Duplicar camada" disabled={pendingText} onClick={() => {
                 const clone = { ...selected, id: crypto.randomUUID(), x: selected.x + 1, y: selected.y + 1 }
                 commit({ ...draft, layers: [...draft.layers, clone] })
                 selectLayer(clone)
@@ -656,6 +676,10 @@ export default function MockupWorkspace() {
             <label className="mockup-field"><span>Local da arte</span>
               <select value={view} onChange={event => {
                 const face = event.target.value as View
+                if (pendingText) {
+                  addText(true, () => setView(face), face)
+                  return
+                }
                 const area = sizeFor(measurements, face)
                 const moved = { ...selected, view: face }
                 patchLayer({ view: face, ...guidedPosition(moved, area, draft.garment, area.w / 2, area.h / 3) })

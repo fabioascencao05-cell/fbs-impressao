@@ -58,7 +58,7 @@ async function embedPhotos(draft: Draft, proofs: ProofView[], modeled: boolean):
     }
   }
   const entries = await Promise.all([...urls].map(async url => {
-    if (url === PHOTO_URL) return [url, await prepareModelPhoto(url)]
+    if (url === PHOTO_URL) return [url, await prepareModelPhoto()]
     const response = await fetch(url)
     const blob = await response.blob()
     if (!response.ok || !blob.type.startsWith('image/')) throw new Error('A foto do mockup não carregou. Tente baixar novamente.')
@@ -301,11 +301,12 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   const empty = details.filter(proof => isSleeve(proof.view) && !draft.layers.some(layer => layer.view === proof.view))
   const railX = margin + 2 * (mainWidth + gap)
   const emptyHeight = empty.length * 68
-  const tileHeight = (photoHeight + 30 - emptyHeight - Math.max(0, filled.length - 1) * 24) / Math.max(1, filled.length)
+  const detailGap = 56
+  const tileHeight = Math.min(1060, (photoHeight + 30 - emptyHeight - Math.max(0, filled.length - 1) * detailGap) / Math.max(1, filled.length))
   for (const [index, proof] of filled.entries()) {
     const h = tileHeight - 30
     const photo = await renderPhoto(draft, proof, modeled, assets, railWidth, false, railWidth / h)
-    drawPanel(ctx, photo, proof, [], railX, photoTop + index * (tileHeight + 24), railWidth, h, 40, presentationBackground(draft))
+    drawPanel(ctx, photo, proof, [], railX, photoTop + index * (tileHeight + detailGap), railWidth, h, 40, presentationBackground(draft))
   }
   ctx.fillStyle = '#516578'
   ctx.font = '36px sans-serif'

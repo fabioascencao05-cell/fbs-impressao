@@ -97,3 +97,25 @@ it('envia a largura definida no Studio para a área visível e atualiza a mesma 
     })
   }
 })
+
+it('substitui o envio de um pedido quando a modelagem muda, inclusive se o pedido ficar vazio', async () => {
+  const state = useGangSheetStore.getState()
+  const file = new File(['<svg/>'], 'frente.svg', { type: 'image/svg+xml' })
+  const entry = { file, widthCm: 9, quantity: 5, transferFingerprint: 'v1' }
+  await state.addImages([], [
+    { ...entry, transferGroup: 'outro:basic', transferKey: 'outro:basic:front' },
+    { ...entry, transferGroup: 'pedido:basic', transferKey: 'pedido:basic:front' },
+  ])
+  const other = useGangSheetStore.getState().images[0]
+  const groups = ['pedido:basic', 'pedido:baby', 'pedido:polo']
+  const polo = { ...entry, transferGroup: 'pedido:polo', transferKey: 'pedido:polo:front' }
+  await state.addImages([], [polo], groups)
+  const images = useGangSheetStore.getState().images
+  expect(images).toHaveLength(2)
+  expect(images[0]).toBe(other)
+  expect(images[1]).toMatchObject({ transferKey: 'pedido:polo:front', widthCm: 9, quantity: 5 })
+  await state.addImages([], [polo], groups)
+  expect(useGangSheetStore.getState().images).toBe(images)
+  await state.addImages([], [], groups)
+  expect(useGangSheetStore.getState().images).toEqual([other])
+})

@@ -51,7 +51,7 @@ interface GangSheetState {
   billing: FilmBilling
   applyFilmProfile: (profile: FilmProfile) => void
 
-  addImages: (files: File[], prepared?: SheetImport[], replaceGroup?: string) => Promise<{ added: number; skipped: number }>
+  addImages: (files: File[], prepared?: SheetImport[], replaceGroups?: string | readonly string[]) => Promise<{ added: number; skipped: number }>
   removeImage: (id: string) => void
   updateQuantity: (id: string, quantity: number) => void
   updateWidthCm: (id: string, widthCm: number) => void
@@ -163,7 +163,8 @@ export const useGangSheetStore = create<GangSheetState>((set, get) => ({
   },
   packingError: null,
 
-  addImages: async (files, prepared, replaceGroup) => {
+  addImages: async (files, prepared, replaceGroups) => {
+    const groupsToReplace = typeof replaceGroups === 'string' ? [replaceGroups] : replaceGroups ?? []
     const input = prepared ? prepared.map(art => ({ file: art.file, art })) : files.map(file => ({ file, art: undefined }))
     const accepted = input.filter(({ file }) => ACCEPTED_TYPES.has(file.type))
     let skipped = input.length - accepted.length
@@ -214,14 +215,13 @@ export const useGangSheetStore = create<GangSheetState>((set, get) => ({
       newImages.push(...batch.filter((image): image is GangImage => image !== null))
     }
 
-    if ((!newImages.length && !(replaceGroup && prepared?.length === 0)) || (prepared && newImages.length !== input.length)) {
+    if ((!newImages.length && !(groupsToReplace.length && prepared?.length === 0)) || (prepared && newImages.length !== input.length)) {
       newImages.forEach(image => URL.revokeObjectURL(image.previewUrl))
       return { added: 0, skipped: input.length }
     }
     set((state) => {
       const byKey = new Map(newImages.filter(image => image.transferKey).map(image => [image.transferKey, image]))
-      const groups = new Set(newImages.map(image => image.transferGroup).filter(Boolean))
-      if (replaceGroup) groups.add(replaceGroup)
+      const groups = new Set([...groupsToReplace, ...newImages.map(image => image.transferGroup)])
       const unchanged = new Set<GangImage>()
       const replaced = state.images.filter(image => {
         const next = byKey.get(image.transferKey)

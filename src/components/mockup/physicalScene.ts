@@ -21,9 +21,22 @@ export function torsoProjection(measures: Measurements, view: View, body: Rect, 
   return { x, y, sx, sy, transform: `translate(${x} ${y}) scale(${sx} ${sy})` }
 }
 
-export function fitToPaper(ratio: number, paper: PaperGuide) {
+export function fitToPaper(ratio: number, paper: PaperGuide, angle = 0) {
   const size = paperSize(paper)
-  return Math.min(size.w, size.h / ratio)
+  const radians = angle * Math.PI / 180
+  const cos = Math.abs(Math.cos(radians))
+  const sin = Math.abs(Math.sin(radians))
+  return Math.min(size.w / (cos + ratio * sin), size.h / (sin + ratio * cos))
+}
+
+export function resizePlacement(layer: Layer, previous: Measurements, next: Measurements, scaleArtwork: boolean): Layer {
+  const before = sizeFor(previous, layer.view)
+  const after = sizeFor(next, layer.view)
+  if (scaleArtwork) {
+    return { ...layer, x: layer.x * after.w / before.w, y: layer.y * after.h / before.h,
+      width: layer.width * Math.min(after.w / before.w, after.h / before.h) }
+  }
+  return { ...layer, x: layer.x + (after.w - before.w) / 2 }
 }
 
 export function frameWithPaper(frame: Rect, paper: PaperGuide | undefined, enabled: boolean | undefined,

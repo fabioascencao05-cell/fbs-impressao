@@ -215,7 +215,7 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   useEffect(() => {
     if (assets) return
     let alive = true
-    prepareModelPhoto(PHOTO_URL).then(url => { if (alive) { setCutout(url); setBackgroundError(false) } }, () => { if (alive) setBackgroundError(true) })
+    prepareModelPhoto().then(url => { if (alive) { setCutout(url); setBackgroundError(false) } }, () => { if (alive) setBackgroundError(true) })
     return () => { alive = false }
   }, [assets])
   const photo = assets?.[PHOTO_URL] ?? cutout ?? PHOTO_URL
