@@ -1,6 +1,6 @@
 import { layerBounds } from './artwork'
 import type { Draft, Layer } from './draft'
-import { isSleeve, sizeFor, sleeveMeasurements, type Rect } from './garments'
+import { VIEW_KEYS, isSleeve, sizeFor, sleeveMeasurements, type View, type Rect } from './garments'
 
 export type ProofAudience = 'client' | 'designer'
 const digits = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
@@ -43,4 +43,11 @@ export function placementNotes(draft: Draft, layer: Layer) {
   const offset = view === 'front' ? measures.frontNeckGap : measures.backNeckGap
   const vertical = offset === undefined ? 'Cota desde a gola pendente' : `${digits.format(offset + bounds.y)} cm da gola à borda superior da arte`
   return [center, vertical]
+}
+
+export function approvalViews(draft: Draft): View[] {
+  const selected = VIEW_KEYS.filter(view => draft.proofViews?.length
+    ? draft.proofViews.includes(view)
+    : draft.layers.some(layer => layer.view === view))
+  return selected.length ? selected : ['front']
 }

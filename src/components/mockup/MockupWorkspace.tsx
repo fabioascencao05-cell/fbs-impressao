@@ -1,3 +1,4 @@
+import { approvalViews } from './proofLayout'
 import { memo, useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -88,7 +89,39 @@ const ArtThumbnail = memo(function ArtThumbnail({ svg }: { svg: string }) {
   return <img src={artUrl(svg)} alt="" loading="lazy" />
 })
 
+const tabKey = 'fbs:mockup:tabs:v1'
+function loadTabs() {
+  try {
+    const value = JSON.parse(localStorage.getItem(tabKey) ?? 'null')
+    if (Array.isArray(value?.names) && Number.isInteger(value.count) && value.count >= 1 && value.count <= 100 &&
+      Number.isInteger(value.active) && value.active >= 0 && value.active < value.count) {
+      return value as { names: string[]; count: number; active: number }
+    }
+  } catch { /* The original draft remains accessible. */ }
+  return { names: [''], count: 1, active: 0 }
+}
+
 export default function MockupWorkspace() {
+  const [tabs, setTabs] = useState(loadTabs)
+  function update(next: typeof tabs) {
+    try {
+      localStorage.setItem(tabKey, JSON.stringify(next))
+      setTabs(next)
+    } catch {
+      toast({ title: 'Não foi possível salvar as abas neste navegador', variant: 'destructive' })
+    }
+  }
+  return <OrderEditor key={tabs.active} tabs={tabs} update={update} />
+}
+
+function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; update: (next: ReturnType<typeof loadTabs>) => void }) {
+  const orderKey = tabs.active ? 'order:' + tabs.active : 'active'
+  function changeCount(count: number, create = false) {
+    const names = [...tabs.names]
+    while (names.length < count) names.push('')
+    update({ names, count, active: create ? count - 1 : Math.min(tabs.active, count - 1) })
+  }
+
   const navigate = useNavigate()
   const addImages = useGangSheetStore(state => state.addImages)
   const [draft, setDraft] = useState(newDraft)
@@ -212,7 +245,7 @@ export default function MockupWorkspace() {
     let alive = true
     async function restore() {
       let saved: Draft | undefined
-      try { saved = await readDraft(); if (alive) canSave.current = true }
+      try { saved = await readDraft(orderKey); if (alive) canSave.current = true }
       catch { if (alive) setStorageFailed(true) }
       if (!alive) return
       const next = saved ?? newDraft()
@@ -243,17 +276,17 @@ export default function MockupWorkspace() {
     }
     void restore()
     return () => { alive = false }
-  }, [])
+  }, [orderKey])
 
   useEffect(() => {
     if (!loaded || !canSave.current) return
     latestDraft.current = draft
     if (drag.current) return
     setSaving(true)
-    void saveDraft(draft).then(() => {
+    void saveDraft(draft, orderKey).then(() => {
       if (latestDraft.current === draft) { setStorageFailed(false); setSaving(false) }
     }, () => { if (latestDraft.current === draft) { setStorageFailed(true); setSaving(false) } })
-  }, [draft, loaded])
+  }, [draft, loaded, orderKey])
 
   useEffect(() => {
     if (!saving) return
@@ -263,8 +296,8 @@ export default function MockupWorkspace() {
   }, [saving])
 
   useEffect(() => () => {
-    if (latestDraft.current) void saveDraft(latestDraft.current).catch(() => undefined)
-  }, [])
+    if (latestDraft.current) void saveDraft(latestDraft.current, orderKey).catch(() => undefined)
+  }, [orderKey])
 
   const clearTextSelection = useCallback(() => {
     textHistory.current = false
@@ -528,6 +561,18 @@ export default function MockupWorkspace() {
   }
 
   const disabled = !!busy || !loaded
+  const locked = disabled || saving || storageFailed || pendingText || !!batch.length || (!selected?.text && !!textValue.trim())
+  const views = approvalViews(draft)
+  useEffect(() => {
+    if (loaded && tabs.names[tabs.active] !== draft.title) {
+      const names = [...tabs.names]
+      names[tabs.active] = draft.title
+      update({ ...tabs, names })
+    }
+  }, [draft.title, loaded, tabs, update])
+  useEffect(() => {
+    workspaceRef.current?.querySelector('.order-list [aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [tabs.active])
   return (
     <main ref={workspaceRef} className="mockup-workspace">
       <div className="mockup-heading">
@@ -535,13 +580,25 @@ export default function MockupWorkspace() {
         <div className="mockup-heading-actions">
           {!!batch.length && <small>Indique os locais e adicione as artes à peça antes de enviar.</small>}
           {pendingText && <small>Atualize o texto para enviar.</small>}
-          <Button size="sm" variant="outline" disabled={disabled} onClick={() => { commit(newDraft()); setView('front'); clearTextSelection(); setBatch([]); setImportErrors([]) }}>Novo mockup</Button>
+          <Button size="sm" variant="outline" disabled={locked || tabs.names.length >= 100} onClick={() => changeCount(tabs.names.length + 1, true)}>+ Novo mockup</Button>
           <Button size="sm" disabled={disabled || pendingText || !!batch.length || (!draft.layers.length && !hasQueuedTransfer)} onClick={() => warnings.length ? sheetDialog.current?.showModal() : sendToSheet()}>
             {!draft.layers.length && hasQueuedTransfer ? 'Retirar artes do projeto da folha' : 'Enviar para Montar Folha'} <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </div>
       </div>
 
+      <fieldset className="order-bar" disabled={locked}>
+        <label>Mockups abertos
+          <select value={tabs.count} onChange={e => changeCount(Number(e.target.value))}>
+            {Array.from({ length: 100 }, (_, i) => <option key={i} value={i+1}>{i+1}</option>)}
+          </select>
+        </label>
+        <div className="order-list">{tabs.names.slice(0, tabs.count).map((title, i) =>
+          <button key={i} type="button" aria-pressed={tabs.active === i} onClick={() => update({ ...tabs, active: i })}>
+            <b>{String(i+1).padStart(2, '0')}</b><span>{title || 'Mockup ' + (i+1)}</span>
+          </button>)}</div>
+        <small>{batch.length ? 'Adicione ou remova as artes pendentes.' : pendingText || (!selected?.text && textValue.trim()) ? 'Insira ou limpe o texto pendente.' : 'Reduzir a quantidade só oculta abas. Cada pedido é salvo e exportado separadamente.'}</small>
+      </fieldset>
       <fieldset disabled={disabled} className="mockup-grid">
         <aside className="mockup-controls">
           <Card title="Peça">
@@ -811,6 +868,15 @@ export default function MockupWorkspace() {
             <label className="mockup-field"><span>Apresentação</span><select aria-label="Apresentação" value={audience} onChange={event => setAudience(event.target.value as ProofAudience)}>
               <option value="client">Aprovação do cliente</option><option value="designer">Ficha do designer</option>
             </select></label>
+            {audience === 'client' && <div className="proof-picks">
+              <strong>Fotos no PNG e PDF</strong>
+              <button type="button" onClick={() => commit({ ...draft, proofViews: undefined, hideDetails: false })}>{draft.proofViews || draft.hideDetails ? 'Voltar ao automático' : 'Automático · lados com arte'}</button>
+              {VIEW_KEYS.map(face => <label key={face}><input type="checkbox" checked={views.includes(face)} disabled={views.length === 1 && views.includes(face)}
+                onChange={() => commit({ ...draft, proofViews: views.includes(face) ? views.filter(v => v !== face) : [...views, face] })} /> {VIEWS[face]}</label>)}
+              {views.includes('front') && <label><input type="checkbox" checked={!draft.hideDetails} onChange={e => commit({ ...draft, hideDetails: !e.target.checked })} /> Ampliar detalhes da frente</label>}
+              {draft.proofViews && draft.layers.some(layer => !views.includes(layer.view)) && <p className="mockup-warning">Há estampas ocultas na aprovação. A folha inclui todas.</p>}
+            </div>}
+            <label className="mockup-field"><span>Observação abaixo das fotos</span><textarea rows={3} maxLength={350} placeholder="M – estampa azul, G – estampa verde" value={draft.observation ?? ''} onChange={e => commit({ ...draft, observation: e.target.value })} /></label>
             <Button className="w-full gap-2" disabled={pendingText || !!batch.length} onClick={() => void action('Gerando PNG…', async () => {
               assertValidMeasurements()
               const { downloadApproval } = await import('./downloads')
@@ -830,10 +896,11 @@ export default function MockupWorkspace() {
             </select></label>}
             {(warnHere || warnings.length > 0) && <p className="mockup-warning" role="status">Ajuste a posição ou a medida em {[...new Set(warnings.map(layer => VIEWS[layer.view]))].join(', ')}. Há artes fora da área ou sobre a abertura da polo.</p>}
             <Button variant="outline" className="w-full gap-2" disabled={pendingText || !!batch.length || exportBlocked} onClick={exportFile}><ArrowDownToLine size={16} /> Baixar arquivo</Button>
-            <Button variant="ghost" size="sm" onClick={() => {
-              commit({ ...draft, id: crypto.randomUUID(), title: draft.title ? `${draft.title} (variante)` : '' })
-              toast({ title: 'Variante criada', description: 'Ajuste as cores, a arte e a quantidade para o novo envio.' })
-            }}><Copy className="mr-2 h-3.5 w-3.5" /> Duplicar como variante</Button>
+            <Button variant="ghost" size="sm" disabled={locked || tabs.names.length >= 100} onClick={() => void action('Duplicando…', async () => {
+              const copy = { ...draft, id: crypto.randomUUID(), title: (draft.title || 'Mockup') + ' (variante)', revision: 1, updatedAt: Date.now() }
+              await saveDraft(copy, 'order:' + tabs.names.length)
+              update({ names: [...tabs.names, copy.title], count: tabs.names.length + 1, active: tabs.names.length })
+            })}><Copy className="mr-2 h-3.5 w-3.5" /> Duplicar como variante</Button>
           </Card>
         </aside>
       </fieldset>

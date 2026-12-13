@@ -11,7 +11,7 @@ import { prepareSleeves } from './sleeveAssets'
 import { chartSize, GARMENTS, isSleeve, PHOTO_URL, sizeFor, VIEW_KEYS, VIEWS, type View } from './garments'
 import { photoPaths, studioProduct, type PhotoAssets, type PhotoDetail } from './studioPhotos'
 
-import { frontDetails, placementNotes, type ProofAudience } from './proofLayout'
+import { approvalViews, frontDetails, placementNotes, type ProofAudience } from './proofLayout'
 
 interface ProofView { view: View; detail?: PhotoDetail }
 const fmt = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
@@ -248,8 +248,11 @@ const colorNames: Record<string, string> = {
 
 export async function renderApproval(draft: Draft, modeled: boolean, audience: ProofAudience = 'client') {
   const designer = audience === 'designer'
-  const main: ProofView[] = [{ view: 'front' }, { view: 'back' }]
-  const details = detailProofs(draft)
+  const visible = designer ? VIEW_KEYS : approvalViews(draft)
+  const body = visible.filter(view => !isSleeve(view))
+  const main: ProofView[] = (body.length ? body : visible).map(view => ({ view }))
+  const details = detailProofs(draft).filter(p => visible.includes(p.view) &&
+    (isSleeve(p.view) ? body.length > 0 : designer || !draft.hideDetails))
   const assets = await embedPhotos(draft, [...main, ...details], modeled)
   const measurements = draft.sizes[draft.garment]
   const colors = draft.colors[draft.garment]
@@ -262,7 +265,7 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   const photoSectionEnd = photoTop + 30 + photoHeight
   const diagramY = photoSectionEnd + 270
   const measuresY = diagramY + (designer ? 520 : 0)
-  const rows = VIEW_KEYS.flatMap(view => draft.layers.filter(layer => layer.view === view).map((layer, index) => ({
+  const rows = visible.flatMap(view => draft.layers.filter(layer => layer.view === view).map((layer, index) => ({
     code: artCode(view, index),
     view,
     title: layer.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/\s+/g, ' ').trim().slice(0, designer ? 55 : 32),
@@ -272,7 +275,10 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
     resolution: layerPpi(layer),
   })))
   const rowHeight = designer ? 147 : 81
-  const height = Math.max(3000, measuresY + Math.max(1, designer ? rows.length : Math.ceil(rows.length / 2)) * rowHeight + 115)
+  const lines = (draft.observation?.trim() || '').split(/\r?\n/).flatMap(line =>
+    line.match(/.{1,78}(?:\s+|$)|.{1,78}/gu) ?? [''])
+  const notes = draft.observation?.trim() ? lines : []
+  const height = notes.length * 76 + Math.max(3000, measuresY + Math.max(1, designer ? rows.length : Math.ceil(rows.length / 2)) * rowHeight + 115)
   if (height > 9000) throw new Error('Há artes demais nesta prancha. Divida o pedido em projetos menores.')
   const { canvas, ctx } = makeCanvas(width, height)
   if (presentationBackground(draft) !== 'transparent') {
@@ -295,8 +301,8 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
 
   // Tall front/back photographs and a close-up rail. Match the reference's
   // framing instead of fitting portrait subjects inside wide landscape boxes.
-  const railWidth = 920
-  const mainWidth = (contentWidth - railWidth - gap * 2) / 2
+  const railWidth = !details.length ? 0 : main.length === 1 ? 1800 : 920
+  const mainWidth = Math.floor((contentWidth - railWidth - gap * (main.length - (railWidth ? 0 : 1))) / main.length)
   for (const [index, proof] of main.entries()) {
     const photo = await renderPhoto(draft, proof, modeled, assets, mainWidth, false, mainWidth / photoHeight)
     drawPanel(ctx, photo, proof, [], margin + index * (mainWidth + gap), photoTop, mainWidth, photoHeight, 46, presentationBackground(draft))
@@ -304,10 +310,10 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   const filled = details.filter(proof => !isSleeve(proof.view) || draft.layers.some(layer => layer.view === proof.view))
   filled.sort((a, b) => (isSleeve(a.view) ? 0 : a.detail && a.detail !== 'collar' ? 1 : 2) - (isSleeve(b.view) ? 0 : b.detail && b.detail !== 'collar' ? 1 : 2))
   const empty = details.filter(proof => isSleeve(proof.view) && !draft.layers.some(layer => layer.view === proof.view))
-  const railX = margin + 2 * (mainWidth + gap)
+  const railX = margin + main.length * (mainWidth + gap)
   const emptyHeight = empty.length * 68
   const detailGap = 56
-  const tileHeight = Math.min(1060, (photoHeight + 30 - emptyHeight - Math.max(0, filled.length - 1) * detailGap) / Math.max(1, filled.length))
+  const tileHeight = Math.min(railWidth > 1000 ? 2080 : 1060, (photoHeight + 30 - emptyHeight - Math.max(0, filled.length - 1) * detailGap) / Math.max(1, filled.length))
   for (const [index, proof] of filled.entries()) {
     const h = tileHeight - 30
     const photo = await renderPhoto(draft, proof, modeled, assets, railWidth, false, railWidth / h)
@@ -382,6 +388,9 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
     }
   })
   ctx.fillStyle = '#516578'
+  ctx.font = '36px sans-serif'
+  ctx.font = '600 58px sans-serif'
+  notes.forEach((line, i) => ctx.fillText(line, margin, height - 116 - (notes.length - 1 - i) * 76, contentWidth))
   ctx.font = '36px sans-serif'
   const pictured = [...new Set([...main, ...filled].map(proof => proof.view))]
   const own = pictured.filter(view => referencePhotoFor(draft, view, modeled))

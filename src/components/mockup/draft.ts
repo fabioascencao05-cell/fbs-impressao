@@ -29,6 +29,9 @@ export interface Layer {
 export interface Draft {
   id: string
   title: string
+  observation?: string
+  proofViews?: View[]
+  hideDetails?: boolean
   revision?: number
   updatedAt?: number
   garment: Garment
@@ -62,9 +65,9 @@ function openDrafts() {
   })
 }
 
-export async function readDraft() {
+export async function readDraft(key = "active") {
   await pendingSave.catch(() => undefined)
-  return readLocalProject<Draft>('active')
+  return readLocalProject<Draft>(key)
 }
 
 export async function readLocalProject<T>(key: string) {
@@ -81,8 +84,8 @@ export async function readLocalProject<T>(key: string) {
 }
 
 let pendingSave: Promise<void> = Promise.resolve()
-export function saveDraft(draft: Draft) {
-  pendingSave = pendingSave.catch(() => undefined).then(() => saveLocalProject('active', draft))
+export function saveDraft(draft: Draft, key = "active") {
+  pendingSave = pendingSave.catch(() => undefined).then(() => saveLocalProject(key, draft))
   return pendingSave
 }
 

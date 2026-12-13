@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { newDraft, type Layer } from './draft'
-import { expandFrame, frontDetails, placementNotes } from './proofLayout'
+import { approvalViews, expandFrame, frontDetails, placementNotes } from './proofLayout'
 import { sizeFor } from './garments'
 
 const logo: Layer = {
@@ -40,4 +40,11 @@ describe('prancha FBS', () => {
     Object.assign(draft.sizes.basic, { sleeveWidth: 14, sleeveHeight: 12, sleeveHemGap: 0 })
     expect(placementNotes(draft, { ...logo, view: 'left', x: 9, y: 6 })[1]).toBe('3,75 cm da barra da manga até a borda inferior')
   })
+})
+it('filtra só a aprovação, sem remover artes de produção', () => {
+  const draft = { ...newDraft(), layers: [logo, { ...logo, id: 'esq', view: 'left' as const }] }
+  expect(approvalViews(draft)).toEqual(['front', 'left'])
+  expect(approvalViews({ ...draft, proofViews: ['left'] })).toEqual(['left'])
+  expect(draft.layers).toHaveLength(2)
+  expect(approvalViews(newDraft())).toEqual(['front'])
 })
