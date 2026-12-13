@@ -8,6 +8,7 @@ export type HalftoneMode = 'mono' | 'cmyk'
 
 export interface HalftoneOptions {
   mode: HalftoneMode
+  invert?: boolean
   /** Diameter of a fully filled dot, in source-image pixels. */
   dotSize: number
   /** Distance between dot centres, in source-image pixels. */
@@ -160,7 +161,7 @@ function renderGrid({ width, height, spacing, angle, draw }: RenderGridOptions) 
   const sin = Math.sin(radians)
   const centerX = width / 2
   const centerY = height / 2
-  const halfDiagonal = Math.ceil(Math.hypot(width, height) / 2) + spacing
+  const halfDiagonal = Math.ceil(Math.hypot(width, height) / (2 * spacing)) * spacing
 
   for (let gridY = -halfDiagonal; gridY <= halfDiagonal; gridY += spacing) {
     for (let gridX = -halfDiagonal; gridX <= halfDiagonal; gridX += spacing) {
@@ -249,14 +250,14 @@ export async function createHalftone(input: Blob, options: HalftoneOptions): Pro
         const rgba = rgbaAt(pixels, dimensions.width, dimensions.height, x, y)
         if (rgba.a === 0) return
         const luminance = (0.2126 * rgba.r + 0.7152 * rgba.g + 0.0722 * rgba.b) / 255
-        const ink = (1 - luminance) * (rgba.a / 255) * intensity
+        const ink = (options.invert ? luminance : 1 - luminance) * (rgba.a / 255) * intensity
         paintDot(x, y, dotRadius(ink, maxRadius), monoColor, true)
       },
     })
   }
 
   if (dotCount === 0) {
-    throw new Error('A arte não gerou pontos visíveis. Tente aumentar a intensidade ou usar uma imagem mais escura.')
+    throw new Error('A arte não gerou pontos visíveis. Para artes brancas, use 1 cor e ative Pontos nas áreas claras.')
   }
 
   // Stamp the print-density metadata without resampling the dots. RIPs still

@@ -4,6 +4,7 @@ import path from 'path'
 
 export default defineConfig({
   plugins: [react()],
+  worker: { format: 'es' },
   server: {
     headers: {
       // Required for the background-removal worker to use SharedArrayBuffer

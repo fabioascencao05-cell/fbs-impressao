@@ -1,8 +1,12 @@
+import { processPixels } from './studioJob'
+import type { CutoutSettings } from './cutout'
+import { blobToImageData, canvasToBlob } from './imageUtils'
+
 // Background removal runs in the browser so customer artwork is not uploaded
 // to a third-party service.  The first use downloads an ONNX model and reports
 // its progress; subsequent uses are served from the browser cache.
 
-export type BackgroundQuality = 'quality' | 'fast'
+export type BackgroundQuality = 'quality' | 'fast' | 'flat'
 
 export interface RemoveBgProgress {
   ratio?: number
@@ -11,6 +15,8 @@ export interface RemoveBgProgress {
 
 export interface RemoveBackgroundOptions {
   quality?: BackgroundQuality
+  settings?: CutoutSettings
+  signal?: AbortSignal
   onProgress?: (progress: RemoveBgProgress) => void
 }
 
@@ -21,32 +27,39 @@ function describeProgress(key: string, current: number, total: number): RemoveBg
   return { ratio, stage: 'Separando a arte do fundo…' }
 }
 
-/**
- * Removes the image background with a compatibility fallback. The worker path
- * is fast on modern devices; if a browser blocks it, retrying on the main
- * thread keeps the tool usable instead of leaving the Studio frozen.
- */
 export async function removeBackground(input: Blob, options: RemoveBackgroundOptions = {}): Promise<Blob> {
-  const { removeBackground: run } = await import('@imgly/background-removal')
-  const quality = options.quality ?? 'quality'
-  const configuration = {
-    // isnet_fp16 prioritizes clean hair/letter edges; quint8 is much lighter
-    // for phones and older computers.
-    model: quality === 'fast' ? ('isnet_quint8' as const) : ('isnet_fp16' as const),
-    device: 'cpu' as const,
-    output: { format: 'image/png' as const },
-    progress: (key: string, current: number, total: number) => options.onProgress?.(describeProgress(key, current, total)),
+  if (options.quality === 'flat') {
+    options.onProgress?.({ stage: 'Recortando pela cor das bordas…' })
+    const settings = options.settings ?? { shadows: false, holes: false, tolerance: 16 }
+    const result = await processPixels(await blobToImageData(input), { mode: 'cut', settings })
+    const canvas = document.createElement('canvas')
+    canvas.width = result.width
+    canvas.height = result.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Não foi possível aplicar o recorte.')
+    ctx.putImageData(result, 0, 0)
+    return canvasToBlob(canvas)
   }
-
-  try {
-    return await run(input, { ...configuration, proxyToWorker: true })
-  } catch (firstError) {
-    options.onProgress?.({ stage: 'Ativando modo compatível…' })
-    try {
-      return await run(input, { ...configuration, proxyToWorker: false })
-    } catch {
-      const reason = firstError instanceof Error ? firstError.message : 'erro desconhecido'
-      throw new Error(`Não foi possível remover o fundo neste navegador. ${reason}`)
+  // The library's proxy flag only applies to GPU inference. Run the CPU
+  // model in a dedicated worker so Cancel also stops downloads and inference.
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./photo.worker.ts', import.meta.url), { type: 'module' })
+    const timer = setTimeout(() => fail('O modelo demorou demais. Tente Foto rápida ou Fundo liso.'), 150000)
+    function stop() {
+      worker.terminate()
+      clearTimeout(timer)
+      options.signal?.removeEventListener('abort', cancel)
     }
-  }
+    function fail(message: string) { stop(); reject(new Error(message)) }
+    function cancel() { fail('Recorte cancelado. A arte foi preservada.') }
+    if (options.signal?.aborted) return cancel()
+    options.signal?.addEventListener('abort', cancel)
+    worker.onerror = () => fail('O recorte de foto não abriu. Tente Fundo liso ou Retocar fundo.')
+    worker.onmessage = ({ data }) => {
+      if (data.error) return fail('Não foi possível processar a foto. Confira a conexão ou use Fundo liso.')
+      if (data.result) { stop(); resolve(data.result); return }
+      options.onProgress?.(describeProgress(data.key, data.current, data.total))
+    }
+    worker.postMessage({ input, fast: options.quality === 'fast' })
+  })
 }

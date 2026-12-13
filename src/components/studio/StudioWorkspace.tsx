@@ -27,11 +27,13 @@ import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { removeBackground, type BackgroundQuality } from '@/lib/imageTools/removeBackground'
 import { enhanceImage, type EnhanceProfile } from '@/lib/imageTools/enhanceImage'
 import { vectorizeToSvg, svgToPngBlob, type VectorizeFidelity, type VectorizePreset } from '@/lib/imageTools/vectorize'
-import { createHalftone, type HalftoneMode } from '@/lib/imageTools/halftone'
+import { printPng, printSize } from '@/lib/imageTools/printPng'
+import { getMinimumHalftoneSpacing, createHalftone, type HalftoneMode } from '@/lib/imageTools/halftone'
 import { downloadBlob, downloadText, loadImageFromBlob, canvasToBlob, withExtension } from '@/lib/imageTools/imageUtils'
 import { EXPORT_PX_PER_CM } from '@/lib/constants'
-import { computeContentBox } from '@/lib/trimImage'
+import { computeContentBox, type ContentBox } from '@/lib/trimImage'
 import { passArtToMockup, readLocalProject, saveLocalProject } from '@/components/mockup/draft'
+import { VIEWS, VIEW_KEYS, type View } from '../mockup/garments'
 import StudioRetouch from './StudioRetouch'
 import type { StudioAsset } from './studioTypes'
 
@@ -143,11 +145,18 @@ export default function StudioWorkspace() {
 
   const [assets, setAssets] = useState<StudioAsset[]>(() => sessionAssets)
   const [selectedId, setSelectedId] = useState<string | null>(() => sessionSelection)
-  const [enhanceScale, setEnhanceScale] = useState(4)
+  const [tool, setTool] = useState('Fundo')
+  const [tolerance, setTolerance] = useState(16)
+  const [shadows, setShadows] = useState(false)
+  const [holes, setHoles] = useState(false)
+  const [invert, setInvert] = useState(false)
+  const [previous, setPrevious] = useState<StudioAsset>()
+  const [bounds, setBounds] = useState<{ blob: Blob; box: ContentBox }>()
+  const [enhanceScale, setEnhanceScale] = useState(2)
   const [enhanceProfile, setEnhanceProfile] = useState<EnhanceProfile>('balanced')
   const [vectorPreset, setVectorPreset] = useState<VectorizePreset>('logo')
   const [vectorFidelity, setVectorFidelity] = useState<VectorizeFidelity>('high')
-  const [backgroundQuality, setBackgroundQuality] = useState<BackgroundQuality>('quality')
+  const [backgroundQuality, setBackgroundQuality] = useState<BackgroundQuality>('flat')
   const [halftoneMode, setHalftoneMode] = useState<HalftoneMode>('mono')
   const [halftoneDotSize, setHalftoneDotSize] = useState(12)
   const [halftoneSpacing, setHalftoneSpacing] = useState(18)
@@ -161,14 +170,27 @@ export default function StudioWorkspace() {
   const [restored, setRestored] = useState(false)
   const [storageError, setStorageError] = useState(false)
   const [removed, setRemoved] = useState<{ items: StudioAsset[]; index: number }>()
-  const [printPpi, setPrintPpi] = useState(300)
   const [retouch, setRetouch] = useState(false)
   const [dragOver, setDragOver] = useState(false)
+  const abortPhoto = useRef<AbortController>()
+  const [processingPhoto, setProcessingPhoto] = useState(false)
   const [batchBusy, setBatchBusy] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const selected = assets.find((a) => a.id === selectedId) ?? null
   const printWidth = selected?.printWidth ?? ''
+  const printPpi = selected?.printPpi ?? 300
+  const currentBlob = selected?.resultBlob
+  const currentBox = bounds?.blob === currentBlob ? bounds?.box : undefined
+  useEffect(() => {
+    if (!currentBlob) return
+    let active = true
+    const file = new File([currentBlob], 'preview', { type: currentBlob.type })
+    void computeContentBox(file).then(box => {
+      if (active) setBounds({ blob: currentBlob, box })
+    }).catch(() => { if (active) setBounds(undefined) })
+    return () => { active = false }
+  }, [currentBlob])
   const busy = selected?.busy ?? null
   const anyBusy = !restored || Boolean(batchBusy) || assets.some((asset) => asset.busy)
 
@@ -177,7 +199,7 @@ export default function StudioWorkspace() {
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false }
+    return () => { mountedRef.current = false; abortPhoto.current?.abort() }
   }, [])
   useEffect(() => {
     sessionAssets = assets.map(asset => asset.busy ? { ...asset, busy: null, progress: null } : asset)
@@ -214,6 +236,7 @@ export default function StudioWorkspace() {
   useEffect(() => () => { if (removed) removed.items.forEach(releaseAsset) }, [removed])
 
   const addFiles = useCallback(async (files: File[]) => {
+    if (anyBusy || retouch) return
     const accepted = files.filter((f) => ACCEPTED.has(f.type) && f.size <= 20_000_000)
     const skipped = files.length - accepted.length
     const created = await Promise.all(accepted.map(async (file) => {
@@ -254,13 +277,15 @@ export default function StudioWorkspace() {
     if (valid.length) {
       startTransition(() => {
         setAssets((prev) => [...prev, ...valid])
-        setSelectedId((cur) => cur ?? valid[0].id)
+        setSelectedId(valid[0].id)
+        setShowOriginal(false)
+        setRetouch(false)
       })
     }
     if (skipped > 0 || valid.length < created.length) {
       toast({ variant: 'destructive', title: 'Alguns arquivos foram ignorados', description: `${files.length - valid.length} arquivo(s) inválido(s). Use PNG, JPG, WebP ou SVG de até 20 MB.` })
     }
-  }, [])
+  }, [anyBusy, retouch])
 
   const patchAsset = useCallback((id: string, patch: Partial<StudioAsset>) => {
     setAssets((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)))
@@ -271,9 +296,13 @@ export default function StudioWorkspace() {
   const setResult = useCallback(
     async (id: string, blob: Blob, extra?: Partial<StudioAsset>) => {
       const dims = await loadDims(blob)
+      if (!dims.width || !dims.height) throw new Error('Falha ao preparar a imagem. A versão anterior foi mantida.')
       // If the view unmounted while processing (e.g. user navigated to the
       // sheet), drop the result instead of creating an orphan object URL.
       if (!mountedRef.current) return
+      const previousAsset = sessionAssets.find(a => a.id === id)
+      if (previousAsset) setPrevious(previousAsset)
+      setShowOriginal(false)
       const url = URL.createObjectURL(blob)
       setAssets((prev) => {
         // Asset was removed mid-operation — revoke the fresh URL, keep state.
@@ -296,21 +325,31 @@ export default function StudioWorkspace() {
       patchAsset(asset.id, { busy: 'Preparando remoção de fundo…', progress: null })
       try {
         await yieldToPaint()
+        abortPhoto.current = undefined
+        if (asset.svg || asset.halftoneSvg) throw new Error('Vetor preservado. Para recortar, use a versão em PNG.')
+        if (backgroundQuality !== 'flat') {
+          abortPhoto.current = new AbortController()
+          setProcessingPhoto(true)
+        }
         const out = await removeBackground(asset.resultBlob, {
           quality: backgroundQuality,
+          signal: abortPhoto.current?.signal,
+          settings: { tolerance, shadows, holes },
           onProgress: (p) => patchAsset(asset.id, { busy: p.stage, progress: p.ratio ?? null }),
         })
         await setResult(asset.id, out, { svg: null, vectorSource: null, vectorPathCount: null, halftoneSvg: null })
         if (!silent) toast({ title: 'Fundo removido', description: 'Fundo transparente pronto para download ou para a folha.' })
         return true
       } catch (err) {
+        if (backgroundQuality !== 'flat' && abortPhoto.current?.signal.aborted) return false
         if (!silent) toast({ variant: 'destructive', title: 'Falha ao remover o fundo', description: err instanceof Error ? err.message : 'Erro desconhecido.' })
         return false
       } finally {
+        setProcessingPhoto(false)
         patchAsset(asset.id, { busy: null, progress: null })
       }
     },
-    [backgroundQuality, patchAsset, setResult]
+    [backgroundQuality, tolerance, shadows, holes, patchAsset, setResult]
   )
 
   const runAllRemoveBg = useCallback(async () => {
@@ -319,7 +358,13 @@ export default function StudioWorkspace() {
     let completed = 0
     let failed = 0
     for (const asset of assets) {
+      if (!mountedRef.current) break
       const success = await runRemoveBg(asset, true)
+      if (backgroundQuality !== 'flat' && abortPhoto.current?.signal.aborted) {
+        setBatchBusy(null)
+        toast({ title: 'Lote interrompido', description: `${completed} arte(s) recortadas antes do cancelamento.` })
+        return
+      }
       if (success) completed++
       else failed++
     }
@@ -329,19 +374,19 @@ export default function StudioWorkspace() {
       title: failed ? 'Lote concluído com pendências' : 'Fundos removidos',
       description: failed ? `${completed} concluída(s) e ${failed} com falha. Selecione a arte para tentar de novo.` : `${completed} arte(s) prontas com fundo transparente.`,
     })
-  }, [anyBusy, assets, runRemoveBg])
+  }, [anyBusy, assets, backgroundQuality, runRemoveBg])
 
   const runEnhance = useCallback(
     async (asset: StudioAsset) => {
-      patchAsset(asset.id, { busy: `Melhorando (${enhanceScale}×) e gravando 300 DPI…`, progress: null })
+      patchAsset(asset.id, { busy: `Melhorando (${enhanceScale}×) a ${printPpi} PPI…`, progress: null })
       try {
         await yieldToPaint()
-        const out = await enhanceImage(asset.resultBlob, { scale: enhanceScale, profile: enhanceProfile })
+        const out = await enhanceImage(asset.resultBlob, { scale: enhanceScale, profile: enhanceProfile, ppi: printPpi })
         await setResult(asset.id, out.blob, { svg: null, vectorSource: null, vectorPathCount: null, halftoneSvg: null })
         const scale = Number.isInteger(out.appliedScale) ? String(out.appliedScale) : out.appliedScale.toFixed(1)
         toast({
           title: 'Imagem melhorada',
-          description: `${out.width}×${out.height}px · ${scale}× · 300 DPI${out.capped ? ' (limite seguro do navegador aplicado)' : ''}.`,
+          description: `${out.width}×${out.height}px · ${scale}× · ${printPpi} PPI${out.capped ? ' (limite seguro do navegador aplicado)' : ''}.`,
         })
       } catch (err) {
         toast({ variant: 'destructive', title: 'Falha ao melhorar', description: err instanceof Error ? err.message : 'Erro desconhecido.' })
@@ -349,7 +394,7 @@ export default function StudioWorkspace() {
         patchAsset(asset.id, { busy: null, progress: null })
       }
     },
-    [enhanceProfile, enhanceScale, patchAsset, setResult]
+    [enhanceProfile, enhanceScale, printPpi, patchAsset, setResult]
   )
 
   const runVectorize = useCallback(
@@ -368,7 +413,7 @@ export default function StudioWorkspace() {
         const png = await svgToPngBlob(vector.svg, previewWidth)
         await setResult(asset.id, png, { svg: vector.svg, vectorSource: 'traced', vectorPathCount: vector.pathCount, halftoneSvg: null })
         toast({
-          title: 'Vetor fiel pronto',
+          title: 'SVG gerado. Confira os contornos.',
           description: `${vector.pathCount} forma(s) vetoriais · SVG pronto para Corel e para a folha DTF. Para fotos e degradês, prefira PNG.`,
         })
       } catch (err) {
@@ -386,9 +431,10 @@ export default function StudioWorkspace() {
       try {
         await yieldToPaint()
         const result = await createHalftone(asset.resultBlob, {
+          invert,
           mode: halftoneMode,
           dotSize: halftoneDotSize,
-          spacing: halftoneSpacing,
+          spacing: Math.max(halftoneSpacing, getMinimumHalftoneSpacing(asset.width, asset.height)),
           angle: halftoneAngle,
           intensity: halftoneIntensity,
           color: halftoneColor,
@@ -398,7 +444,7 @@ export default function StudioWorkspace() {
           vectorSource: null,
           vectorPathCount: null,
           halftoneSvg: result.svg,
-        halftoneApplied: true,
+          halftoneApplied: true,
         })
         toast({
           title: 'Halftone pronto',
@@ -410,7 +456,7 @@ export default function StudioWorkspace() {
         patchAsset(asset.id, { busy: null, progress: null })
       }
     },
-    [halftoneAngle, halftoneColor, halftoneDotSize, halftoneIntensity, halftoneMode, halftoneSpacing, patchAsset, setResult]
+    [invert, halftoneAngle, halftoneColor, halftoneDotSize, halftoneIntensity, halftoneMode, halftoneSpacing, patchAsset, setResult]
   )
 
   async function downloadPng(asset: StudioAsset) {
@@ -419,20 +465,9 @@ export default function StudioWorkspace() {
       const vector = asset.svg ?? asset.halftoneSvg
       const file = fileFromAsset(asset)
       const box = await computeContentBox(file)
-      const requested = widthFor(asset) ?? 0
-      const width = requested > 0 ? Math.ceil(requested / 2.54 * printPpi) : vector ? printablePreviewWidth(box.widthPx) : box.widthPx
-      const height = Math.max(1, Math.round(width * box.heightPx / box.widthPx))
-      if (width * height > 48_000_000 || Math.max(width, height) > 12000) throw new Error('Reduza a medida ou escolha 300 PPI para exportar.')
-      const image = await loadImageFromBlob(file)
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const context = canvas.getContext('2d')
-      if (!context) throw new Error('Renderizador de imagem indisponível.')
-      context.imageSmoothingQuality = 'high'
-      context.drawImage(image, box.xPx, box.yPx, box.widthPx, box.heightPx, 0, 0, width, height)
-      const { changeDpiBlob } = await import('changedpi')
-      downloadBlob(await changeDpiBlob(await canvasToBlob(canvas), printPpi), withExtension(asset.name, 'png'))
+      const { width, height } = printSize(box, printPpi, widthFor(asset), vector ? printablePreviewWidth(box.widthPx) : box.widthPx)
+      const png = await printPng(file, box, width, height, printPpi, !!asset.solidAlpha)
+      downloadBlob(png, withExtension(asset.name, 'png'))
     } catch (error) {
       toast({ variant: 'destructive', title: 'Falha ao exportar PNG', description: String(error) })
     } finally {
@@ -446,6 +481,7 @@ export default function StudioWorkspace() {
     try {
       const file = fileFromAsset(asset)
       const box = await computeContentBox(file)
+      if (box.empty || box.scanFailed) throw new Error('Confira a área visível da imagem.')
       if (box.widthPx === box.naturalWidthPx && box.heightPx === box.naturalHeightPx) {
         toast({ title: 'A arte já ocupa toda a área da imagem' })
         return
@@ -482,11 +518,12 @@ export default function StudioWorkspace() {
     const index = assets.findIndex(asset => asset.id === id)
     if (index < 0) return
     const next = assets.filter(asset => asset.id !== id)
+    if (previous?.id === id) setPrevious(undefined)
     setRemoved({ items: [assets[index]], index })
     if (selectedId === id) setRetouch(false)
     setAssets(next)
     if (selectedId === id) setSelectedId(next[0]?.id ?? null)
-  }, [assets, selectedId])
+  }, [assets, selectedId, previous])
 
   const undoRemoval = useCallback(() => {
     if (!removed) return
@@ -524,7 +561,8 @@ export default function StudioWorkspace() {
         const imports = await Promise.all(list.map(async asset => {
           const file = fileFromAsset(asset)
           const widthCm = widthFor(asset)
-          const box = widthCm && !asset.svg && !asset.halftoneSvg ? await computeContentBox(file) : undefined
+          const box = !asset.svg && !asset.halftoneSvg ? await computeContentBox(file) : undefined
+          if (box?.empty || box?.scanFailed) throw new Error(`Confira a área visível de ${asset.name}.`)
           const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
           return {
             file, widthCm, quantity: 1, trimToContent: true,
@@ -550,40 +588,45 @@ export default function StudioWorkspace() {
     if (e.dataTransfer.files.length) addFiles(Array.from(e.dataTransfer.files))
   }
 
-  const maxPrintWidthCm = selected ? selected.sourceWidth / EXPORT_PX_PER_CM : 0
+  const sourcePixels = selected && currentBox && !currentBox.empty && !currentBox.scanFailed
+    ? selected.sourceWidth * currentBox.widthPx / currentBox.naturalWidthPx : null
+  const minSpacing = selected ? getMinimumHalftoneSpacing(selected.width, selected.height) : 4
+  const spacing = Math.max(minSpacing, halftoneSpacing)
+  const isVector = !!(selected?.svg || selected?.halftoneSvg)
   const targetWidth = Number(printWidth.replace(',', '.'))
-  const physicalPpi = selected && targetWidth > 0 ? selected.sourceWidth * 2.54 / targetWidth : null
+  const physicalPpi = sourcePixels && targetWidth > 0 ? sourcePixels * 2.54 / targetWidth : null
   const previewBg = previewBackground === 'checker' ? CHECKER : previewBackground
   const adjustmentDisabled = anyBusy || retouch
 
 
   return (
-    <div className="fbs-studio flex h-full flex-col overflow-hidden md:flex-row">
+    <div className="fbs-studio flex h-full flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
       {/* ── Left: upload + queue ─────────────────────────────────────── */}
-      <aside className="glass-panel fbs-side-panel flex w-full shrink-0 flex-col border-b md:h-full md:w-80 md:border-b-0 md:border-r">
-        <div className="border-b px-4 py-4">
+      <aside className="glass-panel fbs-side-panel flex w-full shrink-0 flex-col border-b lg:h-full lg:w-64 lg:border-b-0 lg:border-r xl:w-72">
+        <div className="border-b px-4 py-2 lg:py-4">
           {storageError && <p role="alert" className="text-sm text-destructive">O Studio não conseguiu salvar ou recuperar as artes neste navegador.</p>}
           {removed && <Button size="sm" variant="outline" onClick={undoRemoval}>Desfazer exclusão</Button>}
 
-          <p className="fbs-kicker mb-1">FBS DTF LAB</p>
+          <p className="fbs-kicker mb-1 hidden lg:block">Produção DTF</p>
           <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
             <Sparkles className="h-4 w-4 text-primary" />
             Studio de Imagem
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Remova o fundo, prepare para 300 DPI e gere SVG fiel para logos e escritas.
+            Prepare a arte, confira na camiseta e monte a folha com as mesmas medidas.
           </p>
         </div>
 
         <div className="p-4">
           <button
             type="button"
+            disabled={anyBusy || retouch}
             onClick={() => fileInputRef.current?.click()}
             onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
             onDragLeave={() => setDragOver(false)}
             onDrop={onDrop}
             className={cn(
-              'fbs-upload-zone flex w-full flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-4 py-6 text-center transition-all',
+              'fbs-upload-zone flex w-full flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-4 py-3 text-center transition-all lg:py-6',
               dragOver ? 'border-primary bg-primary/10 shadow-[0_0_32px_-10px_hsl(var(--primary)/0.85)]' : 'border-border hover:border-primary/60 hover:bg-muted/40'
             )}
           >
@@ -609,13 +652,14 @@ export default function StudioWorkspace() {
           </span>
           {!!assets.length && <Button size="sm" variant="ghost" disabled={anyBusy || retouch} onClick={() => {
             if (!window.confirm('Limpar todas as imagens do Studio? O mockup e a fila DTF serão preservados.')) return
+            setPrevious(undefined)
             setRemoved({ items: assets, index: 0 })
             setAssets([])
             setSelectedId(null)
           }}>Limpar Studio</Button>}
         </div>
 
-        <div className="flex-1 space-y-2 overflow-y-auto px-4 pb-4">
+        <div className="max-h-36 flex-1 space-y-2 overflow-y-auto px-4 pb-4 lg:max-h-none">
           {assets.length === 0 ? (
             <p className="rounded-xl border border-dashed bg-card/30 px-3 py-6 text-center text-[11px] text-muted-foreground">
               Nenhuma arte ainda
@@ -629,7 +673,7 @@ export default function StudioWorkspace() {
                   a.id === selectedId ? 'border-primary/70 bg-primary/5 shadow-[0_8px_22px_-16px_hsl(var(--primary)/0.8)]' : 'hover:border-primary/30 hover:bg-muted/50'
                 )}
               >
-                <button type="button" onClick={() => { setSelectedId(a.id); setRetouch(false) }} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                <button type="button" disabled={anyBusy} onClick={() => { setSelectedId(a.id); setRetouch(false); setShowOriginal(false) }} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                   <div
                     className="h-10 w-10 shrink-0 rounded-md bg-cover bg-center"
                     style={{ backgroundImage: `url(${a.resultUrl}), ${CHECKER}`, backgroundSize: 'contain, 10px 10px', backgroundRepeat: 'no-repeat, repeat', backgroundPosition: 'center' }}
@@ -664,17 +708,18 @@ export default function StudioWorkspace() {
 
         {assets.length > 0 && (
           <div className="space-y-2 border-t p-4">
+            {batchBusy && processingPhoto && <Button variant="outline" className="w-full" onClick={() => abortPhoto.current?.abort()}>Cancelar lote</Button>}
             {batchBusy && (
               <div className="flex items-center gap-2 rounded-xl border border-primary/15 bg-primary/10 px-3 py-2 text-[11px] font-medium text-primary">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {batchBusy}
               </div>
             )}
-            <Button variant="outline" className="w-full" disabled={anyBusy} onClick={runAllRemoveBg}>
+            <Button variant="outline" className="w-full" disabled={adjustmentDisabled} onClick={runAllRemoveBg}>
               <Layers3 className="h-4 w-4" />
               Tirar fundo de todas
             </Button>
-            <Button className="glow-primary w-full" disabled={anyBusy} onClick={() => sendToSheet(assets)}>
+            <Button className="glow-primary w-full" disabled={adjustmentDisabled} onClick={() => sendToSheet(assets)}>
               <SendHorizonal className="h-4 w-4" />
               Enviar todas pra folha
             </Button>
@@ -683,7 +728,7 @@ export default function StudioWorkspace() {
       </aside>
 
       {/* ── Right: preview + tools ───────────────────────────────────── */}
-      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <main className="flex min-w-0 flex-none flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
         {!selected ? (
           <div className="flex flex-1 items-center justify-center p-8">
             <div className="fbs-empty-state flex max-w-sm flex-col items-center gap-4 rounded-3xl border border-dashed bg-card/40 px-8 py-12 text-center">
@@ -692,22 +737,22 @@ export default function StudioWorkspace() {
               </div>
               <p className="text-base font-semibold">Envie uma arte para começar</p>
               <p className="text-xs text-muted-foreground">
-                Aqui você tira o fundo, melhora a qualidade e cria SVG para logos — e manda direto pra folha DTF.
+                Selecione uma ou mais imagens. Os arquivos ficam neste navegador.
               </p>
             </div>
           </div>
         ) : (
-          <div className="grid flex-1 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="grid min-w-0 flex-1 grid-cols-1 items-start gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_345px] xl:grid-cols-[minmax(0,1fr)_370px]">
             {/* Preview */}
-            <section className="fbs-preview-panel flex min-h-[320px] flex-col overflow-hidden rounded-2xl border bg-card/70 shadow-sm">
+            <section className="fbs-preview-panel flex min-h-[320px] min-w-0 lg:sticky lg:top-3 lg:h-[calc(100dvh-5.5rem)] flex-col overflow-hidden rounded-2xl border bg-card/70 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
                 <div className="min-w-0">
                   <span className="block truncate text-sm font-semibold">{selected.name}</span>
                   <span className="text-[11px] text-muted-foreground">
-                    {selected.svg ? 'Arte vetorial' : `Matriz raster · até ${maxPrintWidthCm.toFixed(1)} cm a 300 PPI`}
+                    {isVector ? 'Formato SVG' : sourcePixels ? `Até ${(sourcePixels / EXPORT_PX_PER_CM).toFixed(1)} cm a 300 PPI` : 'Verificando a área visível'}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline">{selected.width}×{selected.height}px</Badge>
                   {selected.svg && (
                     <Badge variant="success">
@@ -741,7 +786,7 @@ export default function StudioWorkspace() {
                   </select>
                 </label>
                 <label className="flex items-center gap-1">Zoom <input type="range" min="100" max="300" step="25" value={zoom} onChange={event => setZoom(Number(event.target.value))} /> {zoom}%</label>
-                <Button variant="outline" size="sm" aria-pressed={compare} disabled={retouch} onClick={() => setCompare(!compare)}>Comparar</Button>
+                <Button variant="outline" size="sm" aria-pressed={compare} disabled={retouch} onClick={() => { setShowOriginal(false); setCompare(!compare) }}>Comparar</Button>
               </div>
               <div className="relative flex min-h-[300px] flex-1 items-center justify-center overflow-auto p-4"
                 style={{ background: previewBg, backgroundSize: '20px 20px' }}>
@@ -754,7 +799,7 @@ export default function StudioWorkspace() {
                   : <div className={cn('grid w-full place-items-center gap-3', compare ? 'grid-cols-2' : 'grid-cols-1')}>
                       {(compare ? [{ label: 'Original', src: selected.originalUrl }, { label: 'Resultado', src: selected.resultUrl }]
                         : [{ label: '', src: showOriginal ? selected.originalUrl : selected.resultUrl }]).map(image => (
-                        <div key={image.label} className="w-full overflow-auto text-center">
+                        <div key={image.label} className="max-h-[54vh] w-full overflow-auto text-center">
                           {image.label && <span className="rounded bg-card px-2 py-1 text-xs">{image.label}</span>}
                           <div className="flex items-center justify-center" style={{ width: `${zoom}%` }}>
                             <img src={image.src} alt={image.label || selected.name} className="max-h-[55vh] max-w-full object-contain"
@@ -767,6 +812,7 @@ export default function StudioWorkspace() {
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background/70 backdrop-blur-sm">
                     <Loader2 className="h-7 w-7 animate-spin text-primary" />
                     <p className="text-sm font-medium">{busy}</p>
+                    {processingPhoto && !batchBusy && <Button variant="outline" onClick={() => abortPhoto.current?.abort()}>Cancelar recorte</Button>}
                     {selected.progress != null && (
                       <div className="h-1.5 w-48 overflow-hidden rounded-full bg-muted">
                         <div className="h-full bg-primary transition-all" style={{ width: `${Math.round(selected.progress * 100)}%` }} />
@@ -786,28 +832,48 @@ export default function StudioWorkspace() {
                     <input className="rounded border bg-background p-1.5" inputMode="decimal" value={printWidth} onChange={event => patchAsset(selected.id, { printWidth: event.target.value })} placeholder="Automática" />
                   </label>
                   <label className="flex flex-col gap-1 text-xs">Saída PNG
-                    <select className="rounded border bg-background p-1.5" value={printPpi} onChange={event => setPrintPpi(Number(event.target.value))}>
+                    <select className="rounded border bg-background p-1.5" value={printPpi} onChange={event => patchAsset(selected.id, { printPpi: Number(event.target.value) })}>
                       <option value={300}>300 PPI</option><option value={600}>600 PPI</option>
                     </select>
                   </label>
                 </div>
-                {physicalPpi !== null && !selected.svg && <p className={cn('text-xs', physicalPpi < 300 && 'text-amber-700 dark:text-amber-300')}>
+                {physicalPpi !== null && !isVector && <p className={cn('text-xs', physicalPpi < 300 && 'text-amber-700 dark:text-amber-300')}>
                   {Math.round(physicalPpi)} PPI efetivos na matriz{physicalPpi < 300 ? ' · nitidez limitada neste tamanho' : ''}
                 </p>}
                 <div className="flex flex-wrap gap-1">
+                  {[['Manga', 8], ['Peito', 9], ['Costas', 28]].map(([label, cm]) =>
+                    <button key={cm} type="button" disabled={adjustmentDisabled} onClick={() => patchAsset(selected.id, { printWidth: String(cm),
+                        placement: cm === 28 ? 'back' : cm === 8 ? selected.placement === 'right' ? 'right' : 'left' : 'front' })}
+                      className="rounded-md border px-2 py-1 text-[11px] hover:border-primary">{label} {cm} cm</button>)}
+                </div>
+                {targetWidth > 0 && Number.isFinite(targetWidth) && currentBox && !currentBox.empty && !currentBox.scanFailed &&
+                  <p className="text-xs tabular-nums">{targetWidth} × {(targetWidth * currentBox.heightPx / currentBox.widthPx).toFixed(2)} cm · {Math.max(1, Math.round(targetWidth / 2.54 * printPpi))} px de largura</p>}
+                {currentBox?.empty && <p role="alert" className="text-xs text-destructive">Imagem sem conteúdo visível. Restaure a arte.</p>}
+                <div className="flex flex-wrap gap-1">
+                  {previous?.id === selected.id && <Button size="sm" variant="outline" disabled={adjustmentDisabled}
+                    onClick={() => void setResult(selected.id, previous.resultBlob, {
+                      svg: previous.svg, vectorSource: previous.vectorSource, vectorPathCount: previous.vectorPathCount,
+                      halftoneSvg: previous.halftoneSvg, halftoneApplied: previous.halftoneApplied,
+                      sourceWidth: previous.sourceWidth, cropped: previous.cropped,
+                    })}>Voltar uma etapa</Button>}
                   <Button variant="outline" size="sm" disabled={adjustmentDisabled || !!selected.svg || !!selected.halftoneSvg} onClick={() => void cropTransparency(selected)}>Recortar margens</Button>
                   <Button variant="outline" size="sm" disabled={adjustmentDisabled || !!selected.svg || !!selected.halftoneSvg} onClick={() => setRetouch(true)}>Retocar fundo</Button>
                   <Button variant="ghost" size="sm" disabled={anyBusy} onClick={() => void resetResult(selected)}>Restaurar original</Button>
                 </div>
               </div>
+              <div className="grid grid-cols-4 gap-1 rounded-xl border bg-card/80 p-1" role="group" aria-label="Ferramentas">
+                {['Fundo', 'Preparo', 'Vetor', 'Retícula'].map(name => <button key={name} type="button" aria-pressed={tool === name}
+                  className="rounded-lg py-2 text-xs font-semibold text-muted-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                  onClick={() => setTool(name)}>{name}</button>)}
+              </div>
               {/* Remover fundo */}
-              <div className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm">
+              <div hidden={tool !== 'Fundo'} className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm">
                 <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
                   <Scissors className="h-4 w-4 text-primary" /> Remover fundo
                 </div>
-                <p className="mb-2 text-[11px] leading-relaxed text-muted-foreground">Processa no navegador. O modelo é baixado uma vez e depois fica em cache.</p>
-                <div className="mb-2 grid grid-cols-2 gap-1 rounded-lg bg-muted/50 p-1">
-                  {(['quality', 'fast'] as BackgroundQuality[]).map((quality) => (
+                <p className="mb-2 text-[11px] leading-relaxed text-muted-foreground">{backgroundQuality === 'flat' ? 'Usa a cor das bordas. Para logos, escritas e desenhos com fundo uniforme.' : 'Foto com IA para fundos complexos. O primeiro uso baixa o modelo. A imagem fica no aparelho.'}</p>
+                <div className="mb-2 grid grid-cols-3 gap-1 rounded-lg bg-muted/50 p-1">
+                  {(['flat', 'fast', 'quality'] as BackgroundQuality[]).map((quality) => (
                     <button
                       key={quality}
                       type="button"
@@ -818,21 +884,28 @@ export default function StudioWorkspace() {
                         backgroundQuality === quality ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
                       )}
                     >
-                      {quality === 'quality' ? 'Melhor recorte' : 'Mais rápido'}
+                      {quality === 'flat' ? 'Fundo liso' : quality === 'fast' ? 'Foto rápida' : 'Foto com IA'}
                     </button>
                   ))}
                 </div>
-                <Button className="w-full" variant="secondary" disabled={adjustmentDisabled} onClick={() => runRemoveBg(selected)}>
+                {backgroundQuality === 'flat' && <div className="mb-3 grid gap-2 text-xs">
+                  <RangeControl id="bg-tolerance" label="Tolerância de cor" value={tolerance} min={0} max={90} onChange={setTolerance} disabled={adjustmentDisabled} />
+                  <label><input type="checkbox" checked={shadows} onChange={e => setShadows(e.target.checked)} /> Remover sombras em fundo claro</label>
+                  <label><input type="checkbox" checked={holes} onChange={e => setHoles(e.target.checked)} /> Remover também nos vãos das letras</label>
+                  {(shadows || holes) && <p className="text-muted-foreground">Confira no modo Comparar. Tons claros e áreas internas da mesma cor podem ser removidos.</p>}
+                </div>}
+                {isVector && <p className="mb-2 text-xs">SVG preservado. Para editar os pixels, abra uma cópia PNG.</p>}
+                <Button className="w-full" variant="secondary" disabled={adjustmentDisabled || isVector} onClick={() => runRemoveBg(selected)}>
                   Tirar o fundo
                 </Button>
               </div>
 
               {/* Melhorar / 300 DPI */}
-              <div className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm">
+              <div hidden={tool !== 'Preparo'} className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm">
                 <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
                   <WandSparkles className="h-4 w-4 text-primary" /> Preparar para impressão
                 </div>
-                <p className="mb-2 text-[11px] leading-relaxed text-muted-foreground">Amplia com filtro de impressão sem deformar nem inventar detalhes. O PNG sai identificado como 300 DPI.</p>
+                <p className="mb-2 text-[11px] leading-relaxed text-muted-foreground">Amplia sem deformar. A resolução efetiva continua limitada à matriz original. O PNG usa a medida e a resolução escolhidas acima.</p>
                 <div className="mb-2 flex gap-1">
                   {[2, 4].map((s) => (
                     <button
@@ -865,13 +938,13 @@ export default function StudioWorkspace() {
                     </button>
                   ))}
                 </div>
-                <Button className="w-full" variant="secondary" disabled={adjustmentDisabled} onClick={() => runEnhance(selected)}>
+                <Button className="w-full" variant="secondary" disabled={adjustmentDisabled || isVector} onClick={() => runEnhance(selected)}>
                   Melhorar qualidade
                 </Button>
               </div>
 
               {/* Vetorizar */}
-              <div className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm">
+              <div hidden={tool !== 'Vetor'} className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm">
                 <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
                   <PenTool className="h-4 w-4 text-primary" /> Vetorizar
                 </div>
@@ -908,13 +981,13 @@ export default function StudioWorkspace() {
                     </button>
                   ))}
                 </div>
-                <Button className="w-full" variant="secondary" disabled={adjustmentDisabled || selected.vectorSource === 'original'} onClick={() => runVectorize(selected)}>
-                  {selected.vectorSource === 'original' ? 'SVG original preservado' : 'Gerar vetor fiel (SVG)'}
+                <Button className="w-full" variant="secondary" disabled={adjustmentDisabled || isVector || selected.halftoneApplied} onClick={() => runVectorize(selected)}>
+                  {selected.vectorSource === 'original' ? 'SVG original preservado' : isVector ? 'Vetor preservado' : 'Gerar vetor (SVG)'}
                 </Button>
               </div>
 
               {/* Halftone */}
-              <div className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm">
+              <div hidden={tool !== 'Retícula'} className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm">
                 <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
                   <CircleDot className="h-4 w-4 text-primary" /> Halftone
                 </div>
@@ -938,8 +1011,8 @@ export default function StudioWorkspace() {
                   ))}
                 </div>
                 <div className="space-y-2.5">
-                  <RangeControl id="halftone-dot" label="Tamanho do ponto" value={halftoneDotSize} min={2} max={48} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneDotSize} />
-                  <RangeControl id="halftone-spacing" label="Espaçamento" value={halftoneSpacing} min={4} max={64} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneSpacing} />
+                  <RangeControl id="halftone-dot" label="Tamanho do ponto" value={Math.min(halftoneDotSize, spacing)} min={2} max={Math.min(48, spacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneDotSize} />
+                  <RangeControl id="halftone-spacing" label="Espaçamento" value={spacing} min={minSpacing} max={Math.max(64, minSpacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneSpacing} />
                   <RangeControl id="halftone-intensity" label="Intensidade" value={halftoneIntensity} min={20} max={180} suffix="%" disabled={adjustmentDisabled} onChange={setHalftoneIntensity} />
                 </div>
                 <div className="mt-3">
@@ -961,6 +1034,7 @@ export default function StudioWorkspace() {
                     ))}
                   </div>
                 </div>
+                {halftoneMode === 'mono' && <label className="mt-3 block text-xs"><input type="checkbox" checked={invert} onChange={e => setInvert(e.target.checked)} /> Pontos nas áreas claras (arte branca)</label>}
                 {halftoneMode === 'mono' ? (
                   <label className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-2.5 py-2 text-[11px] font-medium text-muted-foreground">
                     <span className="flex items-center gap-1.5"><Palette className="h-3.5 w-3.5 text-primary" /> Cor dos pontos</span>
@@ -979,13 +1053,16 @@ export default function StudioWorkspace() {
                   </p>
                 )}
                 <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">SVG de pontos é gerado no modo 1 cor quando o arquivo ficar leve para editar.</p>
-                <Button className="mt-3 w-full" variant="secondary" disabled={adjustmentDisabled} onClick={() => runHalftone(selected)}>
-                  <CircleDot className="h-4 w-4" /> Criar halftone
+                <Button className="mt-3 w-full" variant="secondary" disabled={adjustmentDisabled || selected.halftoneApplied} onClick={() => runHalftone(selected)}>
+                  <CircleDot className="h-4 w-4" /> {selected.halftoneApplied ? 'Retícula aplicada · volte para ajustar' : 'Criar halftone'}
                 </Button>
               </div>
 
               {/* Export / use */}
               <div className="fbs-tool-card mt-auto space-y-2 rounded-2xl border bg-card/70 p-3 shadow-sm">
+                <label className="block text-xs"><input type="checkbox" checked={!!selected.solidAlpha}
+                  onChange={e => patchAsset(selected.id, { solidAlpha: e.target.checked })} /> PNG sem semitransparências</label>
+                {selected.solidAlpha && <p className="text-[11px] text-muted-foreground">Só no download PNG. Opacidade abaixo de 50% vira transparente, o restante fica sólido.</p>}
                 <div className="grid grid-cols-2 gap-2">
                   <Button variant="outline" size="sm" disabled={adjustmentDisabled} onClick={() => void downloadPng(selected)}>
                     <Download className="h-4 w-4" /> PNG
@@ -999,9 +1076,15 @@ export default function StudioWorkspace() {
                     <CircleDot className="h-4 w-4" /> Baixar SVG do halftone
                   </Button>
                 )}
+                <label className="flex items-center justify-between gap-2 text-xs">Posição no mockup
+                  <select className="rounded-md border bg-background px-2 py-1.5" value={selected.placement ?? 'front'}
+                    onChange={event => patchAsset(selected.id, { placement: event.target.value as View })}>
+                    {VIEW_KEYS.map(face => <option key={face} value={face}>{VIEWS[face]}</option>)}
+                  </select>
+                </label>
                 <Button className="w-full" variant="outline" disabled={adjustmentDisabled} onClick={() => {
                   try {
-                    passArtToMockup(fileFromAsset(selected), selected.svg || selected.halftoneSvg ? undefined : selected.sourceWidth / selected.width, widthFor(selected))
+                    passArtToMockup(fileFromAsset(selected), selected.svg || selected.halftoneSvg ? undefined : selected.sourceWidth / selected.width, widthFor(selected), selected.placement)
                     navigate('/mockup')
                   } catch (error) {
                     toast({ title: 'Confira a largura da arte', description: String(error), variant: 'destructive' })

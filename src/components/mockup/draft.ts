@@ -106,8 +106,8 @@ export async function saveLocalProject<T>(key: string, draft: T) {
 
 // Studio and Mockup are lazy routes. A one-shot browser-local transfer avoids
 // uploading customer art or serializing it into the router history.
-let incoming: { file: File; sourceRatio?: number; widthCm?: number } | undefined
-export function passArtToMockup(file: File, sourceRatio?: number, widthCm?: number) { incoming = { file, sourceRatio, widthCm } }
+let incoming: { file: File; sourceRatio?: number; widthCm?: number; view: View } | undefined
+export function passArtToMockup(file: File, sourceRatio?: number, widthCm?: number, view: View = 'front') { incoming = { file, sourceRatio, widthCm, view } }
 export function takeStudioArt() {
   const file = incoming
   incoming = undefined

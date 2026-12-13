@@ -1,3 +1,5 @@
+import type { View } from '../mockup/garments'
+
 export interface StudioAsset {
   id: string
   name: string
@@ -7,6 +9,9 @@ export interface StudioAsset {
   originalWidth: number
   sourceWidth: number
   printWidth?: string
+  printPpi?: number
+  placement?: View
+  solidAlpha?: boolean
   cropped: boolean
   /** Current processed result (starts equal to the upload). */
   resultBlob: Blob

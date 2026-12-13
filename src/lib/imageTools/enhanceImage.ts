@@ -8,6 +8,7 @@ import { loadImageFromBlob, canvasToBlob } from './imageUtils'
 export interface EnhanceOptions {
   /** Upscale factor applied to the current pixel dimensions (e.g. 2 or 4). */
   scale: number
+  ppi?: number
   /** Balanced is safer for photos; crisp gives text and logos a little more edge definition. */
   profile?: EnhanceProfile
 }
@@ -36,8 +37,8 @@ export function getEnhanceDimensions(width: number, height: number, requestedSca
   const bySide = MAX_SIDE_PX / Math.max(width, height)
   const byPixels = Math.sqrt(MAX_OUTPUT_PIXELS / (width * height))
   const appliedScale = Math.min(cleanScale, bySide, byPixels)
-  const targetWidth = Math.max(1, Math.round(width * appliedScale))
-  const targetHeight = Math.max(1, Math.round(height * appliedScale))
+  const targetWidth = Math.max(1, Math.floor(width * appliedScale))
+  const targetHeight = Math.max(1, Math.floor(height * appliedScale))
 
   return {
     width: targetWidth,
@@ -80,7 +81,7 @@ export async function enhanceImage(input: Blob, options: EnhanceOptions): Promis
 
   const png = await canvasToBlob(to, 'image/png')
   return {
-    blob: await changeDpiBlob(png, 300),
+    blob: await changeDpiBlob(png, options.ppi ?? 300),
     width: target.width,
     height: target.height,
     appliedScale: target.appliedScale,

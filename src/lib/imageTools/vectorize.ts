@@ -4,6 +4,7 @@
 // strokes around each path, which prevents the "engordar" effect in Corel and
 // in the DTF export.
 
+import { processPixels } from './studioJob'
 import { blobToImageData, loadImageFromBlob, canvasToBlob } from './imageUtils'
 
 export type VectorizePreset = 'logo' | 'detailed' | 'mono'
@@ -177,17 +178,24 @@ export async function vectorizeToSvg(input: Blob, options: VectorizeOptions = {}
   const preset = options.preset ?? 'logo'
   const fidelity = options.fidelity ?? 'high'
   const source = await blobToImageData(input)
-  const plan = getTracePlan(source.width, source.height, fidelity)
+  const proposed = getTracePlan(source.width, source.height, fidelity)
+  // Upscaling a flat logo with a sharpening filter adds false contour colours.
+  const plan = preset !== 'detailed' && proposed.coordinateScale < 1
+    ? { ...proposed, traceWidth: source.width, traceHeight: source.height, coordinateScale: 1 }
+    : proposed
   // Avoid decoding the input twice when no resize/normalisation is needed.
   const imageData = plan.traceWidth === source.width && plan.traceHeight === source.height
     ? normalizeTransparentPixels(source)
     : await prepareImageData(source, plan)
 
-  const { default: ImageTracer } = await import('imagetracerjs')
-  const rawSvg = ImageTracer.imagedataToSVG(imageData, getVectorizeOptions(preset, fidelity, plan.coordinateScale))
+  const rawSvg = await processPixels(imageData, {
+    mode: 'trace', options: getVectorizeOptions(preset, fidelity, plan.coordinateScale),
+  })
   const svg = finalizeSvg(rawSvg, plan.sourceWidth, plan.sourceHeight)
   const pathCount = (svg.match(/<path\b/gi) ?? []).length
 
+  if (pathCount > 30000 || svg.length > 12_000_000)
+    throw new Error('Vetor complexo demais para edição. Use Mais leve ou mantenha o PNG.')
   if (pathCount === 0) {
     throw new Error('Não foi possível encontrar formas para vetorizar. Tente remover o fundo ou use a imagem original em PNG.')
   }

@@ -255,10 +255,12 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           const art = await importArtwork(incoming.file)
           if (art.pixels !== undefined && incoming.sourceRatio !== undefined) art.pixels *= incoming.sourceRatio
           if (!alive) return
-          const size = sizeFor(next.sizes[next.garment], 'front')
-          const layer = { ...art, id: crypto.randomUUID(), view: 'front' as const, x: size.w / 2, y: size.h / 3,
+          const face = incoming.view
+          const size = sizeFor(next.sizes[next.garment], face)
+          const layer = { ...art, id: crypto.randomUUID(), view: face, x: size.w / 2, y: isSleeve(face) ? size.h / 2 : size.h / 3,
             angle: 0, width: incoming.widthCm ?? Math.min(18, size.w * .65, size.h * .5 / art.ratio) }
-          next.layers = [...next.layers, layer]
+          next.layers = [...next.layers, { ...layer, ...guidedPosition(layer, size, next.garment, layer.x, layer.y) }]
+          setView(face)
           setActiveId(layer.id)
         } catch (error) {
           if (alive) toast({ title: 'Falha ao abrir arte do Studio', description: String(error), variant: 'destructive' })

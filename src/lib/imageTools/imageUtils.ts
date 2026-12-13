@@ -23,6 +23,8 @@ export function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
 export async function blobToImageData(blob: Blob): Promise<ImageData> {
   const img = await loadImageFromBlob(blob)
   const canvas = document.createElement('canvas')
+  if (img.naturalWidth * img.naturalHeight > 48_000_000 || Math.max(img.naturalWidth, img.naturalHeight) > 12000)
+    throw new Error('A imagem é grande demais para este ajuste. Use uma matriz de até 48 MP e 12.000 px por lado.')
   canvas.width = img.naturalWidth
   canvas.height = img.naturalHeight
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
