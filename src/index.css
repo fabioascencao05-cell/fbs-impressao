@@ -313,3 +313,26 @@
 .fbs-sidebar-scroll::-webkit-scrollbar { width: 10px; }
 .fbs-sidebar-scroll::-webkit-scrollbar-thumb { background: hsl(var(--primary) / 0.65); }
 .fbs-sidebar-scroll::-webkit-scrollbar-track { background: hsl(var(--muted)); }
+
+/* Interface only. The print canvas keeps its own typography and scale. */
+.fbs-shell {font-family:Inter,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;font-optical-sizing:auto}
+.fbs-shell :is(h1,h2,h3) {letter-spacing:-.024em;text-wrap:balance}
+.fbs-top-nav {position:relative;background:linear-gradient(104deg,hsl(var(--card)),hsl(var(--muted)/.95),hsl(var(--card)))}
+.fbs-top-nav::after {content:"";position:absolute;bottom:-1px;left:0;right:0;height:2px;background:linear-gradient(90deg,hsl(var(--primary)),transparent 35%,transparent 65%,#13b8cc)}
+.fbs-shell .fbs-kicker {font-size:.69rem;color:#895100;letter-spacing:.13em}
+.dark .fbs-shell .fbs-kicker {color:#ffc950}
+.fbs-shell .fbs-nav-rail {border-radius:14px;padding:4px;background:hsl(var(--background)/.82)}
+.fbs-shell .fbs-nav-rail a {border-radius:10px;min-height:34px}
+.fbs-shell .fbs-nav-rail a[aria-current=page] {box-shadow:inset 0 1px 0 #fff5,0 3px 12px #ce87002b}
+.fbs-shell .fbs-tool-card,.fbs-shell .mockup-card {background:linear-gradient(134deg,hsl(var(--card)),hsl(var(--card)/.94));box-shadow:0 5px 20px -14px #0b163a55}
+.fbs-shell .mockup-card h2 {font-size:.93rem}
+.fbs-shell .mockup-card p,.fbs-shell .mockup-card label,.fbs-shell .fbs-studio .text-xs {font-size:.8rem;line-height:1.45}
+.fbs-shell .mockup-card input[type=checkbox]{accent-color:hsl(var(--primary));width:16px;height:16px;flex:none}
+.fbs-shell .proof-detail {display:grid;gap:5px;padding:9px;background:hsl(var(--muted)/.6);border-radius:10px;min-width:0}
+.fbs-shell .proof-detail:has(:checked) {box-shadow:inset 3px 0 hsl(var(--primary))}
+.fbs-shell .proof-picks {grid-template-columns:minmax(0,1fr)}
+.fbs-shell .fbs-edit-tools {border-color:hsl(var(--primary)/.45)}
+.fbs-edit-tools button {display:grid;justify-items:center;gap:7px;border:1px solid hsl(var(--border));border-radius:10px;padding:11px 3px;background:hsl(var(--muted)/.55);font-size:.8rem;font-weight:600}
+.fbs-edit-tools button:hover:not(:disabled),.fbs-edit-tools button:focus-visible {border-color:hsl(var(--primary));background:hsl(var(--primary)/.13)}
+.fbs-edit-tools button:disabled {opacity:.5}
+@media (prefers-reduced-motion:reduce){.fbs-orb,.fbs-status-dot{animation:none}}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { newDraft, type Layer } from './draft'
-import { approvalViews, expandFrame, frontDetails, placementNotes } from './proofLayout'
+import { approvalViews, expandFrame, frontDetails, proofDetails, placementNotes } from './proofLayout'
 import { sizeFor } from './garments'
 
 const logo: Layer = {
@@ -47,4 +47,16 @@ it('filtra só a aprovação, sem remover artes de produção', () => {
   expect(approvalViews({ ...draft, proofViews: ['left'] })).toEqual(['left'])
   expect(draft.layers).toHaveLength(2)
   expect(approvalViews(newDraft())).toEqual(['front'])
+})
+
+it('seleciona a arte das costas sem mudar a matriz nem depender da frente', () => {
+  const a = { ...logo, id: 'a', view: 'back' as const }
+  const b = { ...a, id: 'b', y: 50 }
+  const draft = { ...newDraft(), layers: [logo, a, b], hideDetails: true }
+  expect(proofDetails(draft)).toHaveLength(0)
+  const chosen = { ...draft, showBackDetail: true, detailLayers: { back: 'b' } }
+  expect(proofDetails(chosen)).toEqual([{ layer: b, label: 'Detalhe das costas' }])
+  expect(proofDetails({ ...chosen, layers: [a] })[0].layer).toBe(a)
+  expect(proofDetails({ ...chosen, hideDetails: false })).toHaveLength(2)
+  expect(chosen.layers).toEqual([logo, a, b])
 })

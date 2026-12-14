@@ -260,7 +260,7 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   } else if (detail === 'collar') {
     frame = { x: 116, y: 24, w: 186, h: 172 }
   } else if (detail) {
-    const bounds = layers.filter(layer => layer.view === 'front' && (typeof detail !== 'object' || layer.id === detail.layerId)).map(layerBounds)
+    const bounds = layers.filter(layer => layer.view === view && (typeof detail !== 'object' || layer.id === detail.layerId)).map(layerBounds)
     if (bounds.length) {
       const x = Math.max(0, p.x + p.sx * Math.min(...bounds.map(box => box.x)) - 23)
       const y = Math.max(0, p.y + p.sy * Math.min(...bounds.map(box => box.y)) - 23)

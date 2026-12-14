@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Upload,
+  Crop, Circle, Eraser, Upload,
   Scissors,
   Sparkles,
   PenTool,
@@ -34,7 +34,7 @@ import { EXPORT_PX_PER_CM } from '@/lib/constants'
 import { computeContentBox, type ContentBox } from '@/lib/trimImage'
 import { passArtToMockup, readLocalProject, saveLocalProject } from '@/components/mockup/draft'
 import { VIEWS, VIEW_KEYS, type View } from '../mockup/garments'
-import StudioRetouch from './StudioRetouch'
+import StudioRetouch, { type Tool } from './StudioRetouch'
 import type { StudioAsset } from './studioTypes'
 
 let studioLoaded = false
@@ -170,7 +170,7 @@ export default function StudioWorkspace() {
   const [restored, setRestored] = useState(false)
   const [storageError, setStorageError] = useState(false)
   const [removed, setRemoved] = useState<{ items: StudioAsset[]; index: number }>()
-  const [retouch, setRetouch] = useState(false)
+  const [retouch, setRetouch] = useState<Tool | false>(false)
   const [dragOver, setDragOver] = useState(false)
   const abortPhoto = useRef<AbortController>()
   const [processingPhoto, setProcessingPhoto] = useState(false)
@@ -596,7 +596,7 @@ export default function StudioWorkspace() {
   const targetWidth = Number(printWidth.replace(',', '.'))
   const physicalPpi = sourcePixels && targetWidth > 0 ? sourcePixels * 2.54 / targetWidth : null
   const previewBg = previewBackground === 'checker' ? CHECKER : previewBackground
-  const adjustmentDisabled = anyBusy || retouch
+  const adjustmentDisabled = anyBusy || !!retouch
 
 
   return (
@@ -620,7 +620,7 @@ export default function StudioWorkspace() {
         <div className="p-4">
           <button
             type="button"
-            disabled={anyBusy || retouch}
+            disabled={anyBusy || !!retouch}
             onClick={() => fileInputRef.current?.click()}
             onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
             onDragLeave={() => setDragOver(false)}
@@ -650,7 +650,7 @@ export default function StudioWorkspace() {
           <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             Artes {assets.length > 0 && <Badge variant="secondary">{assets.length}</Badge>}
           </span>
-          {!!assets.length && <Button size="sm" variant="ghost" disabled={anyBusy || retouch} onClick={() => {
+          {!!assets.length && <Button size="sm" variant="ghost" disabled={anyBusy || !!retouch} onClick={() => {
             if (!window.confirm('Limpar todas as imagens do Studio? O mockup e a fila DTF serão preservados.')) return
             setPrevious(undefined)
             setRemoved({ items: assets, index: 0 })
@@ -771,7 +771,7 @@ export default function StudioWorkspace() {
                     className="h-7"
                     aria-pressed={showOriginal}
                     onClick={() => { setShowOriginal(!showOriginal); setCompare(false) }}
-                    disabled={retouch}
+                    disabled={!!retouch}
                   >
                     <Eye className="h-4 w-4" />
                     {showOriginal ? 'Ver resultado' : 'Ver original'}
@@ -786,14 +786,21 @@ export default function StudioWorkspace() {
                   </select>
                 </label>
                 <label className="flex items-center gap-1">Zoom <input type="range" min="100" max="300" step="25" value={zoom} onChange={event => setZoom(Number(event.target.value))} /> {zoom}%</label>
-                <Button variant="outline" size="sm" aria-pressed={compare} disabled={retouch} onClick={() => { setShowOriginal(false); setCompare(!compare) }}>Comparar</Button>
+                <Button variant="outline" size="sm" aria-pressed={compare} disabled={!!retouch} onClick={() => { setShowOriginal(false); setCompare(!compare) }}>Comparar</Button>
               </div>
               <div className="relative flex min-h-[300px] flex-1 items-center justify-center overflow-auto p-4"
                 style={{ background: previewBg, backgroundSize: '20px 20px' }}>
                 {retouch
-                  ? <StudioRetouch key={selected.id} original={selected.originalFile} current={selected.resultBlob} recoverable={!selected.cropped}
-                      onCancel={() => setRetouch(false)} onSave={async blob => {
-                        await setResult(selected.id, blob, { svg: null, vectorSource: null, vectorPathCount: null, halftoneSvg: null })
+                  ? <StudioRetouch initial={retouch} printWidth={targetWidth} key={selected.id} original={selected.originalFile} current={selected.resultBlob} recoverable={!selected.cropped}
+                      onCancel={() => setRetouch(false)} onSave={async (blob, ratio, cropped) => {
+                        const box = await computeContentBox(new File([blob], 'edicao.png', { type: 'image/png' }))
+                        if (box.empty || box.scanFailed) throw new Error('Confira o recorte.')
+                        await setResult(selected.id, blob, {
+                          svg: null, vectorSource: null, vectorPathCount: null, halftoneSvg: null,
+                          cropped: selected.cropped || cropped, sourceWidth: selected.sourceWidth * ratio,
+                        })
+                        setShowOriginal(false)
+                        setCompare(false)
                         setRetouch(false)
                       }} />
                   : <div className={cn('grid w-full place-items-center gap-3', compare ? 'grid-cols-2' : 'grid-cols-1')}>
@@ -825,6 +832,15 @@ export default function StudioWorkspace() {
 
             {/* Tools */}
             <section className="flex flex-col gap-3">
+              <div className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm fbs-edit-tools">
+                <h3 className="mb-2 font-semibold text-sm">Tratar imagem</h3>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([['box', Crop, 'Cortar'], ['circle', Circle, 'Círculo'], ['erase', Eraser, 'Borracha']] as const).map(([tool, Icon, label]) =>
+                    <button type="button" key={tool} disabled={!!adjustmentDisabled || !!selected.svg || !!selected.halftoneSvg}
+                      onClick={() => setRetouch(tool)}><Icon size={19}/>{label}</button>)}
+                </div>
+                {(selected.svg || selected.halftoneSvg) && <p className="mt-2 text-xs">Para editar pixels, exporte e abra a versão em PNG.</p>}
+              </div>
               <div className="fbs-tool-card space-y-2 rounded-2xl border bg-card/70 p-3 shadow-sm">
                 <div className="text-sm font-semibold">DTF Premium FBS</div>
                 <div className="grid grid-cols-2 gap-2">
@@ -857,7 +873,6 @@ export default function StudioWorkspace() {
                       sourceWidth: previous.sourceWidth, cropped: previous.cropped,
                     })}>Voltar uma etapa</Button>}
                   <Button variant="outline" size="sm" disabled={adjustmentDisabled || !!selected.svg || !!selected.halftoneSvg} onClick={() => void cropTransparency(selected)}>Recortar margens</Button>
-                  <Button variant="outline" size="sm" disabled={adjustmentDisabled || !!selected.svg || !!selected.halftoneSvg} onClick={() => setRetouch(true)}>Retocar fundo</Button>
                   <Button variant="ghost" size="sm" disabled={anyBusy} onClick={() => void resetResult(selected)}>Restaurar original</Button>
                 </div>
               </div>

@@ -1,0 +1,25 @@
+.retouch{margin:auto;width:min(96vw,1640px);height:94dvh;max-height:96dvh;max-width:98vw;padding:0;border-radius:18px;background:hsl(var(--card));color:hsl(var(--foreground));border:1px solid hsl(var(--border));box-shadow:0 25px 100px #0007;font-size:13px;line-height:1.35;font-variant-numeric:tabular-nums}
+.retouch[open]{display:flex;flex-direction:column}
+.retouch::backdrop{background:#07111fc9;backdrop-filter:blur(5px)}
+.rt-bar,.rt-bar label,.rt-bar button{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rt-bar{padding:11px 18px;flex:none}
+.rt-bar strong{font-size:16px;margin-right:16px;letter-spacing:-.035em}
+.rt-bar button:not([class]){border-radius:8px;padding:8px 11px;border:1px solid hsl(var(--border));font-weight:600}
+.rt-bar button:not([class]):hover{border-color:hsl(var(--primary))}
+.rt-bar button[aria-pressed=true]{background:hsl(var(--primary));color:hsl(var(--primary-foreground))}
+.rt-bar button:disabled{opacity:.45}
+.rt-options{background:hsl(var(--muted));min-height:54px}
+.rt-bar input[type=number]{width:78px;background:hsl(var(--card));border:1px solid hsl(var(--border));padding:5px;border-radius:6px}
+.rt-bar input[type=range]{width:clamp(80px,12vw,210px);accent-color:hsl(var(--primary))}
+.rt-stage{display:flex;overflow:auto;flex:1 0 145px;overscroll-behavior:contain;background-color:#101929;background-image:radial-gradient(#314054 1px,transparent 1px);background-size:20px 20px;padding:16px}
+.rt-surface{flex:none;margin:auto;position:relative;overflow:hidden;cursor:crosshair;touch-action:none;user-select:none;background:repeating-conic-gradient(#bcc4cd 0 25%,#e5e9ef 0 50%) 0 0/20px 20px}
+.rt-surface canvas{width:100%;height:100%;display:block}
+.rt-area{position:absolute;box-shadow:0 0 0 50000px #061021a6,inset 0 0 0 1px #101927;outline:2px solid #62eaff;outline-offset:-2px;cursor:move}
+.rt-area i{position:absolute;width:14px;height:14px;background:#fff;border:2px solid #006a83;border-radius:3px;translate:-50% -50%;cursor:nwse-resize}
+.rt-area i[data-corner^=b]{top:100%}
+.rt-area i[data-corner$=r]{left:100%}
+.rt-area i[data-corner=tr],.rt-area i[data-corner=bl]{cursor:nesw-resize}
+.rt-cursor{display:none;pointer-events:none;position:absolute;translate:-50% -50%;outline:1px solid #0a0e16;border:1px solid white;border-radius:50%}
+.is-brush:hover .rt-cursor{display:block}
+.is-brush .rt-area{pointer-events:none}
+@media(max-width:700px){.rt-bar{padding:8px;gap:5px}.rt-bar button:not([class]){padding:6px}.rt-bar strong{display:none}.rt-bar input[type=number]{width:62px}}
