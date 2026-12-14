@@ -23,7 +23,18 @@ export function exportDpi(page: PackedPage): number {
  */
 export function planUsefulExport(page: PackedPage, widthCm: number, maxHeightCm: number, fullWidth = false) {
   const heightCm = sheetHeightCm(page, maxHeightCm, true)
-  const dpi = validateExportGeometry(page, widthCm, heightCm)
+  const nativeDpi = validateExportGeometry(page, widthCm, heightCm)
+  // Recompute crop offsets and margins on the chosen pixel grid. Never shrink
+  // physical measurements or split a composition to fit the browser limits.
+  for (const dpi of [nativeDpi, 600, PRINT_DPI]) {
+    if (dpi > nativeDpi) continue
+    const plan = usefulAreaAtDpi(page, widthCm, heightCm, fullWidth, dpi)
+    if (fitsExport(plan.widthPx, plan.heightPx)) return plan
+  }
+  throw new Error('A folha excede o limite mesmo a 300 DPI. Reduza a área vazia ou distribua as artes em mais folhas.')
+}
+
+function usefulAreaAtDpi(page: PackedPage, widthCm: number, heightCm: number, fullWidth: boolean, dpi: number) {
   const pxPerCm = dpi / 2.54
   const plan = { dpi, pxPerCm, widthPx: Math.ceil(widthCm * pxPerCm), heightPx: Math.ceil(heightCm * pxPerCm) }
   if (!page.items.length) return { ...plan, offsetXPx: 0, offsetYPx: 0 }
@@ -38,7 +49,6 @@ export function planUsefulExport(page: PackedPage, widthCm: number, maxHeightCm:
   const cropped = { ...plan, offsetXPx, offsetYPx,
     widthPx: fullWidth ? plan.widthPx : Math.min(plan.widthPx, Math.ceil(right * plan.pxPerCm) + 1) - offsetXPx,
     heightPx: plan.heightPx - offsetYPx }
-  assertExportSize(cropped.widthPx, cropped.heightPx)
   return cropped
 }
 
@@ -54,9 +64,13 @@ function validateExportGeometry(page: PackedPage, widthCm: number, heightCm: num
   return exportDpi(page)
 }
 
+function fitsExport(widthPx: number, heightPx: number) {
+  return [widthPx, heightPx].every(n => Number.isFinite(n) && n > 0)
+    && widthPx <= 32767 && heightPx <= 0x7fffffff && widthPx * heightPx <= 1_000_000_000
+}
+
 function assertExportSize(widthPx: number, heightPx: number) {
-  if (![widthPx, heightPx].every(n => Number.isFinite(n) && n > 0)
-    || widthPx > 32767 || heightPx > 0x7fffffff || widthPx * heightPx > 1_000_000_000) {
+  if (!fitsExport(widthPx, heightPx)) {
     throw new Error('A área útil e a resolução desta folha excedem o limite de exportação. Distribua as artes entre mais folhas. O sistema não divide artes nem reduz a resolução automaticamente.')
   }
 }
