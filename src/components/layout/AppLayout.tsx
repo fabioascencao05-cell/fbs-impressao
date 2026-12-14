@@ -1,3 +1,4 @@
+import { useDraft } from '@/store/sheetDraft'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Menu, Layers } from 'lucide-react'
 import Sidebar from '@/components/sidebar/Sidebar'
@@ -9,6 +10,7 @@ const SIDEBAR_MAX = 620
 const SIDEBAR_DEFAULT = 340
 
 export default function AppLayout() {
+  const ready = useDraft(s => s.ready)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT)
   const draggingRef = useRef(false)
@@ -41,6 +43,7 @@ export default function AppLayout() {
     }
   }, [])
 
+  if (!ready) return <p className="p-4">Recuperando montagem…</p>
   return (
     <div className="flex h-full w-full flex-col overflow-hidden md:flex-row">
       <div className="glass-panel flex items-center gap-2 border-b px-3 py-2 md:hidden">

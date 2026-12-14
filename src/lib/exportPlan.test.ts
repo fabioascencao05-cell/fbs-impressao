@@ -81,4 +81,18 @@ describe('resolution and proportion protection', () => {
     const plan = planUsefulExport(page(), 57, 5)
     expect(plan.heightPx / plan.pxPerCm).toBeCloseTo(5.1, 1)
   })
+  it('uses 600 DPI on a full roll when native width exceeds the limit', () => {
+    const small = { ...art, widthCm: 1, heightCm: 0.5 }
+    const plan = planUsefulExport(page(small), 57, 100, true)
+    expect(plan.dpi).toBe(600)
+    expect(plan.widthPx).toBe(13465)
+    expect(plan.heightPx).toBe(142)
+  })
+  it('uses 300 DPI when even 600 exceeds the pixel budget and protects the floor', () => {
+    const long = { ...art, widthCm: 57, heightCm: 360, contentWidthPx: 17100, contentHeightPx: 108000 }
+    const plan = planUsefulExport(page(long), 57, 400)
+    expect(plan.dpi).toBe(300)
+    expect(plan.heightPx / plan.pxPerCm).toBeCloseTo(360.1, 1)
+    expect(() => planUsefulExport(page(long), 570, 400, true)).toThrow('mesmo a 300 DPI')
+  })
 })

@@ -1,3 +1,5 @@
+import { useDraft } from '@/store/sheetDraft'
+import RecoverQueue from './RecoverQueue'
 import { calculateConsumption, requestedImageTotals } from '@/lib/consumption'
 import { LayoutGrid, Download, X, Layers, ImageOff, Trash2, Ruler, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -13,7 +15,7 @@ import { downloadGangSheets } from '@/lib/exportCanvas'
 import { toast } from '@/hooks/use-toast'
 import { useMemo, useState } from 'react'
 import { validateLayout } from '@/lib/layoutValidation'
-import { exportDpi } from '@/lib/exportPlan'
+import { exportDpi, planUsefulExport } from '@/lib/exportPlan'
 import { MAX_AUTO_EXTENSION_CM, packingHeightLimitCm, pageWorkspaceHeightCm } from '@/lib/sheetDimensions'
 
 interface SidebarProps {
@@ -41,13 +43,24 @@ export default function Sidebar({ onClose }: SidebarProps) {
   const unplacedImages = useGangSheetStore((s) => s.unplacedImages)
   const packingStrategy = useGangSheetStore((s) => s.packingStrategy)
   const reset = useGangSheetStore((s) => s.reset)
+  const draftMessage = useDraft(s => s.message)
   const [isExporting, setIsExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState(0)
   const layoutIssues = useMemo(() => validateLayout(pages, canvasWidthCm, packingHeightLimitCm(maxHeightCm, allowsExtension), itemGapCm),
     [pages, canvasWidthCm, maxHeightCm, itemGapCm, allowsExtension])
 
   const hasLayout = pages.some((p) => p.items.length > 0)
-  const dpiValues = pages.filter(page => page.items.length > 0).map(exportDpi)
+  const resolutions = useMemo(() => pages.filter(page => page.items.length > 0).map(page => {
+    const native = exportDpi(page)
+    try {
+      return { native, dpi: planUsefulExport(page, canvasWidthCm, maxHeightCm, fullWidth).dpi }
+    } catch {
+      // Download reports geometry errors without interrupting the editor.
+      return { native, dpi: native }
+    }
+  }), [pages, canvasWidthCm, maxHeightCm, fullWidth])
+  const adjusted = resolutions.some(({ native, dpi }) => dpi < native)
+  const dpiValues = resolutions.map(({ dpi }) => dpi)
   const dpiLabel = dpiValues.length ? `${Math.min(...dpiValues)}${Math.max(...dpiValues) === Math.min(...dpiValues) ? '' : `–${Math.max(...dpiValues)}`} DPI` : '300+ DPI'
   const totalUnits = images.reduce((n, img) => n + img.quantity, 0)
   const layoutStats = useMemo(() => calculateConsumption(pages, canvasWidthCm, costPerMeter, billing),
@@ -98,8 +111,8 @@ export default function Sidebar({ onClose }: SidebarProps) {
         title: warnings.length ? 'Arquivo baixado — confira o espaço de corte' : 'Exportação concluída',
         description:
           pageCount > 1
-            ? `${pageCount} páginas em PNG transparente, ${dpiLabel}, recortadas à área útil, sem reduzir a resolução das artes.`
-            : `PNG transparente, ${dpiLabel}, recortado à área útil, sem reduzir a resolução das artes.`,
+            ? `${pageCount} páginas em PNG transparente, ${dpiLabel}, com medidas preservadas.`
+            : `PNG transparente, ${dpiLabel}, com medidas preservadas.`,
       })
     } catch (err) {
       toast({
@@ -122,7 +135,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
           <div className="min-w-0">
             <p className="fbs-kicker mb-1">FBS DTF LAB</p>
             <h1 className="truncate text-sm font-semibold leading-tight tracking-tight">Montador de Folha</h1>
-            <p className="truncate text-xs text-muted-foreground">DTF · aproveitamento inteligente</p>
+            <p className="truncate text-xs text-muted-foreground">{draftMessage}</p>
           </div>
         </div>
         {onClose && (
@@ -132,6 +145,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
         )}
       </div>
 
+      <RecoverQueue />
       <fieldset disabled={isExporting || !!packingProgress} aria-label="Artes e configuração da folha" className="fbs-sidebar-scroll m-0 min-h-0 min-w-0 flex-1 overflow-y-scroll overscroll-contain border-0 p-0">
         <div className="space-y-3 px-4 py-3">
           <ImageUploadZone />
@@ -284,7 +298,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
           <Download className="h-4 w-4" />
           {isExporting ? `Exportando ${exportProgress}%...` : `Download PNG · ${dpiLabel}`}
         </Button>
-        <p className="text-center text-[10px] text-muted-foreground">{fullWidth ? 'Largura total do filme' : 'Área útil'} · PNG transparente · mínimo 300 DPI.</p>
+        <p className="text-center text-[10px] text-muted-foreground">{fullWidth ? 'Largura total do filme' : 'Área útil'} · PNG transparente · {adjusted ? 'DPI reduzido para caber em um PNG por folha. Medidas preservadas.' : 'mínimo 300 DPI.'}</p>
       </div>
     </aside>
   )
