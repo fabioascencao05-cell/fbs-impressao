@@ -1,3 +1,5 @@
+import SheetBackup from './SheetBackup'
+import { useDraft } from '@/store/sheetDraft'
 import { calculateConsumption, requestedImageTotals } from '@/lib/consumption'
 import { LayoutGrid, Download, X, Layers, ImageOff, Trash2, Ruler, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -41,6 +43,8 @@ export default function Sidebar({ onClose }: SidebarProps) {
   const unplacedImages = useGangSheetStore((s) => s.unplacedImages)
   const packingStrategy = useGangSheetStore((s) => s.packingStrategy)
   const reset = useGangSheetStore((s) => s.reset)
+  const draftMessage = useDraft(s => s.message)
+  const [exportResult, setExportResult] = useState('')
   const [isExporting, setIsExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState(0)
   const layoutIssues = useMemo(() => validateLayout(pages, canvasWidthCm, packingHeightLimitCm(maxHeightCm, allowsExtension), itemGapCm),
@@ -98,11 +102,13 @@ export default function Sidebar({ onClose }: SidebarProps) {
       toast({ variant: 'destructive', title: 'Ainda há artes sem posição', description: 'Ajuste as medidas ou a altura máxima e gere o layout de novo antes de baixar.' })
       return
     }
+    setExportResult('')
     setIsExporting(true)
     setExportProgress(0)
     try {
       const warnings = await downloadGangSheets(pages, canvasWidthCm, maxHeightCm, itemGapCm,
         (done, total) => setExportProgress(Math.round(done / total * 100)), { allowsExtension, fullWidth })
+      setExportResult('Última exportação concluída · ' + dpiLabel)
       const pageCount = pages.filter((p) => p.items.length > 0).length
       toast({
         title: warnings.length ? 'Arquivo baixado — confira o espaço de corte' : 'Exportação concluída',
@@ -112,6 +118,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
             : `PNG transparente, ${dpiLabel}, com medidas preservadas.`,
       })
     } catch (err) {
+      setExportResult('Falha na última exportação')
       toast({
         variant: 'destructive',
         title: 'Falha na exportação',
@@ -132,7 +139,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
           <div className="min-w-0">
             <p className="fbs-kicker mb-1">FBS DTF LAB</p>
             <h1 className="truncate text-sm font-semibold leading-tight tracking-tight">Montador de Folha</h1>
-            <p className="truncate text-xs text-muted-foreground">DTF · aproveitamento inteligente</p>
+            <p className="truncate text-xs text-muted-foreground">{packingProgress ? 'Otimizando… aguarde para atualizar' : draftMessage}</p>
           </div>
         </div>
         {onClose && (
@@ -144,6 +151,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
 
       <fieldset disabled={isExporting || !!packingProgress} aria-label="Artes e configuração da folha" className="fbs-sidebar-scroll m-0 min-h-0 min-w-0 flex-1 overflow-y-scroll overscroll-contain border-0 p-0">
         <div className="space-y-3 px-4 py-3">
+          <SheetBackup />
           <ImageUploadZone />
 
           <div className="fbs-tool-card space-y-1.5 rounded-xl border bg-muted/40 p-2.5">
@@ -294,7 +302,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
           <Download className="h-4 w-4" />
           {isExporting ? `Exportando ${exportProgress}%...` : `Download PNG · ${dpiLabel}`}
         </Button>
-        <p className="text-center text-[10px] text-muted-foreground">{fullWidth ? 'Largura total do filme' : 'Área útil'} · PNG transparente · {adjusted ? 'DPI reduzido para caber em um PNG por folha. Medidas preservadas.' : 'mínimo 300 DPI.'}</p>
+        <p className="text-center text-[10px] text-muted-foreground">{exportResult && <span className="block">{exportResult}</span>}{fullWidth ? 'Largura total do filme' : 'Área útil'} · PNG transparente · {adjusted ? 'DPI reduzido para caber em um PNG por folha. Medidas preservadas.' : 'mínimo 300 DPI.'}</p>
       </div>
     </aside>
   )
