@@ -2,7 +2,7 @@ import { DEFAULT_COLORS, GARMENTS, type Colors, type Garment, type Measurements,
 import type { PaperGuide } from './physicalScene'
 import type { ReferencePhoto } from './referencePhoto'
 
-export const FONT_LABELS = { inter: 'Inter', archivo: 'Archivo Black', playfair: 'Playfair Display' } as const
+export const FONT_LABELS = { inter: 'Inter Bold', regular: 'Inter Regular', heavy: 'Inter Black', slanted: 'Inter Bold Italic', archivo: 'Archivo Black', playfair: 'Playfair Display', serifItalic: 'Playfair Italic' } as const
 export type Font = keyof typeof FONT_LABELS
 
 export type TextAlignment = 'left' | 'center' | 'right'
@@ -32,6 +32,8 @@ export interface Draft {
   observation?: string
   proofViews?: View[]
   hideDetails?: boolean
+  showBackDetail?: boolean
+  detailLayers?: Partial<Record<'front' | 'back', string>>
   revision?: number
   updatedAt?: number
   garment: Garment
@@ -106,8 +108,8 @@ export async function saveLocalProject<T>(key: string, draft: T) {
 
 // Studio and Mockup are lazy routes. A one-shot browser-local transfer avoids
 // uploading customer art or serializing it into the router history.
-let incoming: { file: File; sourceRatio?: number; widthCm?: number } | undefined
-export function passArtToMockup(file: File, sourceRatio?: number, widthCm?: number) { incoming = { file, sourceRatio, widthCm } }
+let incoming: { file: File; sourceRatio?: number; widthCm?: number; view: View } | undefined
+export function passArtToMockup(file: File, sourceRatio?: number, widthCm?: number, view: View = 'front') { incoming = { file, sourceRatio, widthCm, view } }
 export function takeStudioArt() {
   const file = incoming
   incoming = undefined

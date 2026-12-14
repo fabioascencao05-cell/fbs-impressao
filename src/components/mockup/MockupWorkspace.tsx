@@ -255,10 +255,12 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           const art = await importArtwork(incoming.file)
           if (art.pixels !== undefined && incoming.sourceRatio !== undefined) art.pixels *= incoming.sourceRatio
           if (!alive) return
-          const size = sizeFor(next.sizes[next.garment], 'front')
-          const layer = { ...art, id: crypto.randomUUID(), view: 'front' as const, x: size.w / 2, y: size.h / 3,
+          const face = incoming.view
+          const size = sizeFor(next.sizes[next.garment], face)
+          const layer = { ...art, id: crypto.randomUUID(), view: face, x: size.w / 2, y: isSleeve(face) ? size.h / 2 : size.h / 3,
             angle: 0, width: incoming.widthCm ?? Math.min(18, size.w * .65, size.h * .5 / art.ratio) }
-          next.layers = [...next.layers, layer]
+          next.layers = [...next.layers, { ...layer, ...guidedPosition(layer, size, next.garment, layer.x, layer.y) }]
+          setView(face)
           setActiveId(layer.id)
         } catch (error) {
           if (alive) toast({ title: 'Falha ao abrir arte do Studio', description: String(error), variant: 'destructive' })
@@ -870,10 +872,28 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             </select></label>
             {audience === 'client' && <div className="proof-picks">
               <strong>Fotos no PNG e PDF</strong>
-              <button type="button" onClick={() => commit({ ...draft, proofViews: undefined, hideDetails: false })}>{draft.proofViews || draft.hideDetails ? 'Voltar ao automático' : 'Automático · lados com arte'}</button>
+              <button type="button" onClick={() => commit({ ...draft, proofViews: undefined, hideDetails: false, showBackDetail: false, detailLayers: undefined })}>{draft.proofViews || draft.hideDetails || draft.showBackDetail || draft.detailLayers ? 'Voltar ao automático' : 'Automático · lados com arte'}</button>
               {VIEW_KEYS.map(face => <label key={face}><input type="checkbox" checked={views.includes(face)} disabled={views.length === 1 && views.includes(face)}
                 onChange={() => commit({ ...draft, proofViews: views.includes(face) ? views.filter(v => v !== face) : [...views, face] })} /> {VIEWS[face]}</label>)}
-              {views.includes('front') && <label><input type="checkbox" checked={!draft.hideDetails} onChange={e => commit({ ...draft, hideDetails: !e.target.checked })} /> Ampliar detalhes da frente</label>}
+              {(['front', 'back'] as const).map(face => {
+                if (!views.includes(face)) return null
+                const choices = draft.layers.filter(l => l.view === face)
+                const front = face === 'front'
+                const enabled = front ? !draft.hideDetails : !!draft.showBackDetail
+                const value = choices.find(l => l.id === draft.detailLayers?.[face])?.id ?? ''
+                const side = front ? 'da frente' : 'das costas'
+                if (!choices.length && !(front && draft.garment === 'polo')) return null
+                return <div key={face} className="proof-detail">
+                  <label><input type="checkbox" checked={enabled} onChange={e => commit(front
+                    ? { ...draft, hideDetails: !e.target.checked }
+                    : { ...draft, showBackDetail: e.target.checked })} /> Ampliar detalhes {side}</label>
+                  {enabled && choices.length > 1 && <select aria-label={'Arte ampliada ' + side} value={value}
+                    onChange={e => commit({ ...draft, detailLayers: { ...draft.detailLayers, [face]: e.target.value } })}>
+                    <option value="">{front ? 'Automático · peito e barra' : 'Automático · primeira arte'}</option>
+                    {choices.map((l, i) => <option key={l.id} value={l.id}>{i + 1} · {l.name} · {fmt(l.width)} cm</option>)}
+                  </select>}
+                </div>
+              })}
               {draft.proofViews && draft.layers.some(layer => !views.includes(layer.view)) && <p className="mockup-warning">Há estampas ocultas na aprovação. A folha inclui todas.</p>}
             </div>}
             <label className="mockup-field"><span>Observação abaixo das fotos</span><textarea rows={3} maxLength={350} placeholder="M – estampa azul, G – estampa verde" value={draft.observation ?? ''} onChange={e => commit({ ...draft, observation: e.target.value })} /></label>

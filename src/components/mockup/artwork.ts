@@ -4,13 +4,17 @@ import { rotatedAabbCm } from '@/lib/geometry'
 import type { Layer, Font, TextAlignment } from './draft'
 import { GARMENTS, POLO_PLACKET, VIEWS, type Garment, type Rect, type View } from './garments'
 import inter from '@fontsource/inter/files/inter-latin-700-normal.woff?url'
+import regular from '@fontsource/inter/files/inter-latin-400-normal.woff?url'
+import heavy from '@fontsource/inter/files/inter-latin-900-normal.woff?url'
+import slanted from '@fontsource/inter/files/inter-latin-700-italic.woff?url'
+import serifItalic from '@fontsource/playfair-display/files/playfair-display-latin-700-italic.woff?url'
 import archivo from '@fontsource/archivo-black/files/archivo-black-latin-400-normal.woff?url'
 import playfair from '@fontsource/playfair-display/files/playfair-display-latin-700-normal.woff?url'
 
 export const SVG_NS = 'http://www.w3.org/2000/svg'
 export const ACCEPT_ART = '.png,.jpg,.jpeg,.webp,.svg'
 const IMAGE_URI = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i
-const FONT_URLS = { inter, archivo, playfair }
+const FONT_URLS = { inter, regular, heavy, slanted, archivo, playfair, serifItalic }
 const FONT_CACHE = new Map<Font, Promise<import('opentype.js').Font>>()
 
 export function dataUrl(blob: Blob): Promise<string> {

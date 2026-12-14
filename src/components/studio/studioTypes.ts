@@ -7,6 +7,7 @@ export interface StudioAsset {
   originalWidth: number
   sourceWidth: number
   printWidth?: string
+  placement?: import('@/components/mockup/garments').View
   cropped: boolean
   /** Current processed result (starts equal to the upload). */
   resultBlob: Blob

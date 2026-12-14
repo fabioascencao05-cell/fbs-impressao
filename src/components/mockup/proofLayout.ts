@@ -17,6 +17,17 @@ export function frontDetails(draft: Draft) {
   ]
 }
 
+export function proofDetails(draft: Draft) {
+  const choose = (face: 'front' | 'back') =>
+    draft.layers.find(l => l.view === face && l.id === draft.detailLayers?.[face])
+  const front = choose('front')
+  const back = choose('back') ?? draft.layers.find(l => l.view === 'back')
+  return [
+    ...(draft.hideDetails ? [] : front ? [{ layer: front, label: 'Detalhe da frente' }] : frontDetails(draft)),
+    ...(draft.showBackDetail && back ? [{ layer: back, label: 'Detalhe das costas' }] : []),
+  ]
+}
+
 export function expandFrame(frame: Rect, aspect?: number): Rect {
   if (!aspect) return frame
   const w = Math.max(frame.w, frame.h * aspect)

@@ -142,8 +142,8 @@ export function studioPhotoScene(draft: Draft, view: View, detail?: PhotoDetail,
   } else if (detail === 'collar') {
     frame = { x: panel.body.x + width * .12, y: Math.max(0, panel.body.y - 12), w: width * .76, h: height * .29 }
   } else if (detail) {
-    const bounds = layers.filter(layer => layer.view === 'front' && (typeof detail !== 'object' || layer.id === detail.layerId)).map(layerBounds)
-    const size = sizeFor(measurements, 'front')
+    const bounds = layers.filter(layer => layer.view === view && (typeof detail !== 'object' || layer.id === detail.layerId)).map(layerBounds)
+    const size = sizeFor(measurements, face)
     const left = body.x - size.w / 2 * body.scale
     const top = body.y - size.h / 2 * body.scaleY
     const x = Math.min(...bounds.map(box => left + box.x * body.scale))
