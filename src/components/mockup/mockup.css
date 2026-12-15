@@ -131,6 +131,7 @@
 .mockup-card > button svg {flex:none}
 .mockup-card .mockup-inline {flex-wrap:wrap;gap:.3rem}
 .mockup-stage-canvas[data-torso=true] {min-height:320px}
+.mockup-stage-canvas [data-print-area] { touch-action: none; }
 .order-bar{display:flex;align-items:center;gap:14px;background:#101f30;color:#edf6ff;border-radius:14px;padding:12px 16px;max-width:1600px;margin:0 auto 14px;min-width:0;font-size:13px}
 .order-bar select{margin-left:10px;color:#101f30;background:#94f5df;padding:6px;border-radius:8px;font-weight:700}
 .order-list{display:flex;gap:8px;overflow:auto;flex:1;scrollbar-width:thin;scrollbar-color:#597584 transparent}

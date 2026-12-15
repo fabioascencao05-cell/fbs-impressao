@@ -53,7 +53,7 @@ async function embedPhotos(draft: Draft, proofs: ProofView[], modeled: boolean):
   for (const { view } of proofs) {
     if (referencePhotoFor(draft, view, modeled)) continue
     if (isSleeve(view)) urls.add(sleevePhotoPath(draft))
-    else if (modeled) urls.add(draft.garment === 'basic' ? BASIC_PHOTO + view : PHOTO_URL)
+    else if (modeled) urls.add(draft.garment === 'basic' && !draft.femaleModel ? BASIC_PHOTO + view : PHOTO_URL)
     else {
       const { photo, trim } = photoPaths(draft, view)
       urls.add(photo)
@@ -251,9 +251,14 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   const visible = designer ? VIEW_KEYS : approvalViews(draft)
   const body = visible.filter(view => !isSleeve(view))
   const main: ProofView[] = (body.length ? body : visible).map(view => ({ view }))
-  const panels = detailProofs(draft).filter(p => visible.includes(p.view) && (!isSleeve(p.view) || body.length > 0))
-  // Reserve a wide row when enlarging the back instead of squeezing art between sleeves.
-  const enlarged = panels.some(p => p.view === 'back') ? panels.filter(p => typeof p.detail === 'object') : []
+  const all = !designer && draft.enlargeAll
+  const panels: ProofView[] = all
+    ? [...(body.length ? visible.filter(isSleeve).map(view => ({ view })) : []),
+        ...visible.flatMap(view => draft.layers.filter(l => l.view === view).map((layer, i) => ({
+          view, detail: { layerId: layer.id, label: VIEWS[view] + ' · Arte ' + (i + 1) },
+        })))]
+    : detailProofs(draft).filter(p => visible.includes(p.view) && (!isSleeve(p.view) || body.length > 0))
+  const enlarged = all || panels.some(p => p.view === 'back') ? panels.filter(p => typeof p.detail === 'object') : []
   const details = panels.filter(p => !enlarged.includes(p))
   const assets = await embedPhotos(draft, [...main, ...panels], modeled)
   const measurements = draft.sizes[draft.garment]
@@ -265,8 +270,10 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   const photoTop = 316
   const photoHeight = 2050
   const railEnd = photoTop + 30 + photoHeight
-  const detailHeight = 1480
-  const photoSectionEnd = railEnd + (enlarged.length ? detailHeight + 110 : 0)
+  const columns = Math.min(enlarged.length || 1, enlarged.length > 6 ? 4 : enlarged.length > 4 ? 3 : 2)
+  const detailRows = Math.ceil(enlarged.length / columns)
+  const detailHeight = Math.min(1480, Math.floor(3900 / Math.max(1, detailRows)) - 110)
+  const photoSectionEnd = railEnd + detailRows * (detailHeight + 110)
   const diagramY = photoSectionEnd + 270
   const measuresY = diagramY + (designer ? 520 : 0)
   const rows = visible.flatMap(view => draft.layers.filter(layer => layer.view === view).map((layer, index) => ({
@@ -328,10 +335,10 @@ export async function renderApproval(draft: Draft, modeled: boolean, audience: P
   empty.forEach((proof, index) => ctx.fillText(`${VIEWS[proof.view]} · Sem estampa`, railX, railEnd - emptyHeight + 48 + index * 68, railWidth))
 
   if (enlarged.length) {
-    const tile = Math.floor((contentWidth - gap * (enlarged.length - 1)) / enlarged.length)
+    const tile = Math.floor((contentWidth - gap * (columns - 1)) / columns)
     for (const [i, proof] of enlarged.entries()) {
       const photo = await renderPhoto(draft, proof, modeled, assets, tile, false, tile / detailHeight)
-      drawPanel(ctx, photo, proof, [], margin + i * (tile + gap), railEnd + 80, tile, detailHeight, 44, presentationBackground(draft))
+      drawPanel(ctx, photo, proof, [], margin + (i % columns) * (tile + gap), railEnd + 80 + Math.floor(i / columns) * (detailHeight + 110), tile, detailHeight, 44, presentationBackground(draft))
     }
   }
   const swatches: [string, string][] = [['Corpo', colors.body], ['Gola', colors.collar], ['Manga esq.', colors.left], ['Manga dir.', colors.right]]

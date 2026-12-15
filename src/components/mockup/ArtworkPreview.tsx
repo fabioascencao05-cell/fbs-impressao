@@ -40,7 +40,6 @@ export function ArtworkEditor({ layerItems, view, draft, transform, selected, gu
   return <g transform={transform} data-print-area={view}>
     {guides && sheet && paper && <g data-paper={paper.format} data-width-cm={sheet.w} data-height-cm={sheet.h} pointerEvents="none">
       <rect x={sheetX} y={sheetY} width={sheet.w} height={sheet.h} fill="#fff" fillOpacity=".12" stroke="#0784bc" strokeWidth=".16" strokeDasharray=".7 .35" />
-      <text x={sheetX + .5} y={sheetY + 1.1} fill="#00608e" stroke="#fff" strokeWidth=".07" paintOrder="stroke" fontSize=".9" fontFamily="sans-serif">{paper.format} · {sheet.w} × {sheet.h} cm</text>
     </g>}
     {guides && <g fill="none" stroke="#747988" strokeWidth=".17" opacity=".8" strokeDasharray=".6 .6" pointerEvents="none">
       <rect x="0" y="0" width={size.w} height={size.h} rx=".35" />

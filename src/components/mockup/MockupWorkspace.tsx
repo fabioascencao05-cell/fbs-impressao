@@ -134,7 +134,9 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   const [saving, setSaving] = useState(false)
   const [view, setView] = useState<View>('front')
   const modeled = draft.modeled ?? false
-  const [guides, setGuides] = useState(true)
+  const [guides, setGuides] = useState(false)
+  const [zoom, setZoom] = useState(100)
+  const female = draft.garment === 'basic' && !!draft.femaleModel
   const paper = draft.paperGuide ?? { format: 'A4' as const, landscape: false }
   const [allViews, setAllViews] = useState(false)
   const [activeId, setActiveId] = useState<string>()
@@ -166,6 +168,17 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   const drag = useRef<Drag>()
   const fileRef = useRef<HTMLInputElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    function wheel(e: WheelEvent) {
+      if (!(e.ctrlKey || e.metaKey) || !e.deltaY) return
+      e.preventDefault()
+      setZoom(z => Math.max(50, Math.min(500, z + (e.deltaY < 0 ? 20 : -20))))
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [loaded])
   const workspaceRef = useRef<HTMLElement>(null)
   const latestDraft = useRef<Draft>()
 
@@ -202,7 +215,14 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   }, [draft, selected, pendingText, textValue, font, ink, alignment, lineSpacing])
 
   const relevantPpi = selected ? layerPpi(selected) : undefined
-  const warnings = draft.layers.filter(layer => outsidePrintArea(layer, sizeFor(measurements, layer.view), draft.garment))
+  const warnings = draft.layers.filter(layer => {
+    const area = sizeFor(measurements, layer.view)
+    if (isSleeve(layer.view) || referencePhotoFor(draft, layer.view, modeled)) return outsidePrintArea(layer, area, draft.garment)
+    // The guide is inset. Allow the actual garment width and the hem.
+    const gap = layer.view === 'front' ? measurements.frontNeckGap : measurements.backNeckGap
+    return outsidePrintArea({ ...layer, x: layer.x + (measurements.width - area.w) / 2 },
+      { w: measurements.width, h: measurements.height - (gap ?? 2) }, draft.garment)
+  })
   const nearEdge = draft.layers.some(layer => {
     if (isSleeve(layer.view) || referencePhotoFor(draft, layer.view, modeled)) return false
     const box = layerBounds(layer)
@@ -485,24 +505,18 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     const distance = (point: DOMPoint) => Math.hypot(point.x - origin.x, point.y - origin.y)
     const patch = active.scale
       ? { width: Math.min(150, Math.max(.1, round(origin.width * distance(p) / Math.max(.05, distance(active.start))))) }
-      : dragPosition(origin, round(origin.x + p.x - active.start.x), round(origin.y + p.y - active.start.y))
+      : dragPosition(round(origin.x + p.x - active.start.x), round(origin.y + p.y - active.start.y))
     active.moved = true
     setDraft(state => ({ ...state, layers: state.layers.map(layer => layer.id === active.id ? { ...layer, ...patch } : layer) }))
   }
 
-  function dragPosition(layer: Layer, x: number, y: number) {
-    // Clamp axes independently. The placket warning must not push a dragged logo down.
-    const box = layerBounds(layer)
-    const base = visualWidth(draft.garment, fitted)
-    const fixed = !ownPhoto && !isSleeve(view)
-    const w = fixed ? Math.min(dimensions.w, base * .9) : dimensions.w
-    const h = fixed ? Math.min(dimensions.h, base * (view === 'front' ? 1.24 : 1.44)) : dimensions.h
-    const offset = (dimensions.w - w) / 2
-    const clamp = (value: number, start: number, end: number, original: number) =>
-      Math.max(Math.min(start, original), Math.min(Math.max(end, original), value))
-    const dx = Math.min(w, box.w) / 2
-    const dy = Math.min(h, box.h) / 2
-    return { x: clamp(x, offset + dx, offset + w - dx, layer.x), y: clamp(y, dy, h - dy, layer.y) }
+  function dragPosition(x: number, y: number) {
+    // Keep the centre reachable, including seams and the hem beyond the guide.
+    const margin = isSleeve(view) || ownPhoto ? 0 : measurements.width * .16
+    return {
+      x: Math.max(-margin, Math.min(dimensions.w + margin, x)),
+      y: Math.max(-margin, Math.min(dimensions.h + measurements.height * .25, y)),
+    }
   }
 
   function stopDrag(event: PointerEvent) {
@@ -743,7 +757,8 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           <div className="mockup-stage-bar">
             <div className="mockup-mode" aria-label="Tipo de prévia">
               <button type="button" aria-pressed={!modeled} onClick={() => commit({ ...draft, modeled: false })}><Shirt size={15} /> Estúdio</button>
-              <button type="button" aria-pressed={modeled} onClick={() => commit({ ...draft, modeled: true })}><UserRound size={15} /> Com modelo</button>
+              <button type="button" aria-pressed={modeled && !female} onClick={() => commit({ ...draft, modeled: true, femaleModel: false })}><UserRound size={15} /> {draft.garment === 'basic' ? 'Homem' : 'Com modelo'}</button>
+              {draft.garment === 'basic' && <button type="button" aria-pressed={modeled && female} onClick={() => commit({ ...draft, modeled: true, femaleModel: true })}><UserRound size={15} /> Mulher</button>}
             </div>
             <div className="mockup-inline">
               <button type="button" className="mockup-icon" title="Desfazer" aria-label="Desfazer" disabled={!history.current.length} onClick={() => undo()}><Undo2 size={17} /></button>
@@ -755,12 +770,18 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               {VIEWS[face]} {draft.layers.some(layer => layer.view === face) && <span aria-label="com arte">•</span>}
             </button>)}
           </div>
-          <div data-torso={!isSleeve(view) && !ownPhoto} ref={canvasRef} tabIndex={-1} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`}
+          <div className="mockup-inline">
+            <label className="mockup-inline" title="Ctrl + rolagem para ampliar">Zoom <input type="range" min="50" max="500" step="10" value={zoom} onChange={e => setZoom(Number(e.target.value))} /> {zoom}%</label>
+            <button type="button" onClick={() => setZoom(100)}>Ajustar à tela</button>
+          </div>
+          <div data-torso={!isSleeve(view) && !ownPhoto} ref={canvasRef} tabIndex={-1} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`} style={{ overflow: 'auto', touchAction: 'pan-x pan-y' }}
             onPointerMove={moveDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}
             onDragOver={event => { event.preventDefault(); setDraggingOver(true) }}
             onDragLeave={() => setDraggingOver(false)}
             onDrop={event => { event.preventDefault(); setDraggingOver(false); addImagesToBatch(Array.from(event.dataTransfer.files)) }}>
-            <GarmentPreview draft={draft} view={view} modeled={modeled} selected={activeId} guides={guides} paper={paper} onPointerDown={startDrag} />
+            <div style={{ width: zoom + '%', height: zoom + '%', placeSelf: zoom > 100 ? 'start' : 'center', display: 'grid', placeItems: 'center', gridTemplate: '100% / 100%' }}>
+              <GarmentPreview draft={draft} view={view} modeled={modeled} selected={activeId} guides={guides} paper={guides ? paper : undefined} onPointerDown={startDrag} />
+            </div>
             {busy && <div className="mockup-loading" role="status">{busy}</div>}
           </div>
           {modeled && fitted && <PhotoCalibrationPanel key={`${view}:${measurements.width}:${measurements.height}`} draft={draft} view={view}
@@ -778,7 +799,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             <button type="button" disabled={!selected} onClick={() => {
               if (selected) patchLayer({ width: fitToPaper(selected.ratio, paper, selected.angle) })
             }}>Ajustar arte à {paper.format}</button>
-            <small>A guia fica fixa na peça. Escolher a folha não redimensiona a arte. {fmt(paperSize(paper).w)} × {fmt(paperSize(paper).h)} cm.</small>
+            <small>Ative Guias para ver o quadro. Escolher a folha não redimensiona a arte. {fmt(paperSize(paper).w)} × {fmt(paperSize(paper).h)} cm.</small>
           </div>
           <footer className="mockup-stage-footer">
             {modeled && fitted && !ownPhoto && <span>Vista ilustrativa da polo. Cadastre a foto própria desta vista para mostrar a peça vestida.</span>}
@@ -872,10 +893,11 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             </select></label>
             {audience === 'client' && <div className="proof-picks">
               <strong>Fotos no PNG e PDF</strong>
-              <button type="button" onClick={() => commit({ ...draft, proofViews: undefined, hideDetails: false, showBackDetail: false, detailLayers: undefined })}>{draft.proofViews || draft.hideDetails || draft.showBackDetail || draft.detailLayers ? 'Voltar ao automático' : 'Automático · lados com arte'}</button>
+              <button type="button" onClick={() => commit({ ...draft, enlargeAll: false, proofViews: undefined, hideDetails: false, showBackDetail: false, detailLayers: undefined })}>{draft.enlargeAll || draft.proofViews || draft.hideDetails || draft.showBackDetail || draft.detailLayers ? 'Voltar ao automático' : 'Automático · lados com arte'}</button>
               {VIEW_KEYS.map(face => <label key={face}><input type="checkbox" checked={views.includes(face)} disabled={views.length === 1 && views.includes(face)}
                 onChange={() => commit({ ...draft, proofViews: views.includes(face) ? views.filter(v => v !== face) : [...views, face] })} /> {VIEWS[face]}</label>)}
-              {(['front', 'back'] as const).map(face => {
+              <label><input type="checkbox" checked={!!draft.enlargeAll} onChange={e => commit({ ...draft, enlargeAll: e.target.checked })} /> Ampliar todas as artes das vistas selecionadas</label>
+              {!draft.enlargeAll && (['front', 'back'] as const).map(face => {
                 if (!views.includes(face)) return null
                 const choices = draft.layers.filter(l => l.view === face)
                 const front = face === 'front'

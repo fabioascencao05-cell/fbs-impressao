@@ -785,7 +785,7 @@ export default function StudioWorkspace() {
                     <option value="#633e2d">Marrom</option><option value="#eee4ce">Off-white</option>
                   </select>
                 </label>
-                <label className="flex items-center gap-1">Zoom <input type="range" min="100" max="300" step="25" value={zoom} onChange={event => setZoom(Number(event.target.value))} /> {zoom}%</label>
+                <label className="flex items-center gap-1">Zoom <input type="range" min="100" max="800" step="25" value={zoom} onChange={event => setZoom(Number(event.target.value))} /> {zoom}%</label>
                 <Button variant="outline" size="sm" aria-pressed={compare} disabled={!!retouch} onClick={() => { setShowOriginal(false); setCompare(!compare) }}>Comparar</Button>
               </div>
               <div className="relative flex min-h-[300px] flex-1 items-center justify-center overflow-auto p-4"
@@ -806,9 +806,9 @@ export default function StudioWorkspace() {
                   : <div className={cn('grid w-full place-items-center gap-3', compare ? 'grid-cols-2' : 'grid-cols-1')}>
                       {(compare ? [{ label: 'Original', src: selected.originalUrl }, { label: 'Resultado', src: selected.resultUrl }]
                         : [{ label: '', src: showOriginal ? selected.originalUrl : selected.resultUrl }]).map(image => (
-                        <div key={image.label} className="max-h-[54vh] w-full overflow-auto text-center">
+                        <div key={image.label} className="max-h-[54vh] min-w-0 w-full overflow-auto text-center">
                           {image.label && <span className="rounded bg-card px-2 py-1 text-xs">{image.label}</span>}
-                          <div className="flex items-center justify-center" style={{ width: `${zoom}%` }}>
+                          <div className="flex items-center justify-center" style={{ width: `${zoom}%`, minWidth: `${zoom}%` }}>
                             <img src={image.src} alt={image.label || selected.name} className="max-h-[55vh] max-w-full object-contain"
                               style={zoom === 100 ? undefined : { maxHeight: 'none', width: '100%' }} />
                           </div>

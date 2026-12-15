@@ -44,25 +44,8 @@ export async function readOccupancyMask(file: File, box: ContentBox): Promise<Oc
     canvas.width = canvas.height = 0
     if (!occupied) return null
     if (data.every((cell) => cell === 1)) return null
-    // Don't place another item in an enclosed counter of a letter/logo.
-    const external = new Uint8Array(data.length)
-    const queue = new Int32Array(data.length)
-    let head = 0, tail = 0
-    const visit = (x: number, y: number) => {
-      const i = y * cols + x
-      if (!data[i] && !external[i]) { external[i] = 1; queue[tail++] = i }
-    }
-    for (let x = 0; x < cols; x++) { visit(x, 0); visit(x, rows - 1) }
-    for (let y = 0; y < rows; y++) { visit(0, y); visit(cols - 1, y) }
-    while (head < tail) {
-      const i = queue[head++], x = i % cols, y = Math.floor(i / cols)
-      if (x) visit(x - 1, y)
-      if (x + 1 < cols) visit(x + 1, y)
-      if (y) visit(x, y - 1)
-      if (y + 1 < rows) visit(x, y + 1)
-    }
-    for (let i = 0; i < data.length; i++) if (!external[i]) data[i] = 1
-    return data.every(cell => cell === 1) ? null : { cols, rows, data }
+    // Blank cells, including holes, can receive ink. Clearance is applied by the packer.
+    return { cols, rows, data }
   } catch {
     return null // Unknown alpha must be treated as a solid rectangle.
   } finally {

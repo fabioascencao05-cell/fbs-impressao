@@ -38,6 +38,8 @@ export interface Draft {
   updatedAt?: number
   garment: Garment
   modeled?: boolean
+  femaleModel?: boolean
+  enlargeAll?: boolean
   presentationBackground?: string
   paperGuide?: PaperGuide
   poloFit?: 'regular' | 'fitted'

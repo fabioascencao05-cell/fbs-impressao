@@ -21,7 +21,7 @@ interface PreviewProps extends ArtworkControls {
   aspect?: number
 }
 
-function SideSleevePreview({ draft, view, assets, aspect, numbered, ...controls }: PreviewProps) {
+function SideSleevePreview({ draft, view, assets, detail, aspect, numbered, ...controls }: PreviewProps) {
   const id = useId().replace(/[^\w-]/g, '')
   const polo = draft.garment === 'polo'
   const colors = draft.colors[draft.garment]
@@ -46,7 +46,11 @@ function SideSleevePreview({ draft, view, assets, aspect, numbered, ...controls 
   const x = center - size.w * scale / 2
   const y = 845 - (sleeveMeasurements(measures, side).hemGap ?? 1.5) * scale - size.h * scale
   const transform = `translate(${x} ${y}) scale(${scale})`
-  const frame = frameWithPaper(expandFrame({ x: 60, y: 90, w: 880, h: 885 }, aspect), controls.paper, controls.guides, guideCenter(measures, view), (px, py) => ({ x: x + px * scale, y: y + py * scale }))
+  const target = typeof detail === 'object' && draft.layers.find(l => l.view === view && l.id === detail.layerId)
+  const bounds = target && layerBounds(target)
+  const crop = bounds ? { x: x + bounds.x * scale - 40, y: y + bounds.y * scale - 40,
+    w: bounds.w * scale + 80, h: bounds.h * scale + 80 } : { x: 60, y: 90, w: 880, h: 885 }
+  const frame = frameWithPaper(expandFrame(crop, aspect), controls.paper, controls.guides, guideCenter(measures, view), (px, py) => ({ x: x + px * scale, y: y + py * scale }))
   const image = { x: 0, y: 0, w: 1000, h: 1000 }
   const sleeveMask = polo ? 'M0 0H520Q810 110 810 370Q800 610 698 868L690 972H0Z' : 'M0 0H515Q802 55 795 410Q774 608 782 960H0Z'
   const cuff = 'M110 848Q420 777 700 858L686 964Q425 917 125 969Z'
@@ -206,9 +210,11 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
 
 function WornPreview({ draft, view, assets, numbered, detail, aspect, ...controls }: PreviewProps) {
   const id = useId().replace(/[^\w-]/g, '')
-  const { garment, layers } = draft
-  const profile = draft.sizes[garment]
-  const colors = draft.colors[garment]
+  const { layers } = draft
+  // Use the female photo and masks without replacing the ordered size or colours.
+  const garment = draft.garment === 'basic' && draft.femaleModel ? 'baby' : draft.garment
+  const profile = draft.sizes[draft.garment]
+  const colors = draft.colors[draft.garment]
   const face = view === 'back' ? 'back' : 'front'
   const front = face === 'front'
   const panel = panelFor(garment, face)
@@ -245,7 +251,7 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   ] as const
   const sleeve = sleeves.find(part => part.view === view)
   const body = basic ? { x: front ? 86 : 83, y: 50, w: 249, h: 510 } : wornBody(garment, front)
-  const torso = torsoProjection(profile, face, body, basic ? (front ? 117 : 76) : front ? (garment === 'baby' ? 130 : garment === 'polo' ? 88 : 109) : (garment === 'baby' ? 76 : 62), visualWidth(garment, studioProduct(draft) === 'polo'))
+  const torso = torsoProjection(profile, face, body, basic ? (front ? 117 : 76) : front ? (garment === 'baby' ? 130 : garment === 'polo' ? 88 : 109) : (garment === 'baby' ? 76 : 62), visualWidth(draft.garment, studioProduct(draft) === 'polo'))
   const p = sleeve ? { ...project(sleeve.box, view), sx: project(sleeve.box, view).scale, sy: project(sleeve.box, view).scale } : torso
   const sleeveTransform = (part: typeof sleeves[number]) => {
     const box = part.box

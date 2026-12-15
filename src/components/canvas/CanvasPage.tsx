@@ -237,6 +237,7 @@ export default function CanvasPage({
             scaleX: scale,
             scaleY: scale,
             selectable: true,
+            perPixelTargetFind: true,
             evented: true,
             cornerColor: '#0ea5e9',
             cornerStrokeColor: '#0369a1',
