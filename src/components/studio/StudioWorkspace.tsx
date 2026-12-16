@@ -785,7 +785,10 @@ export default function StudioWorkspace() {
                     <option value="#633e2d">Marrom</option><option value="#eee4ce">Off-white</option>
                   </select>
                 </label>
-                <label className="flex items-center gap-1">Zoom <input type="range" min="100" max="800" step="25" value={zoom} onChange={event => setZoom(Number(event.target.value))} /> {zoom}%</label>
+                <Button variant="outline" size="sm" disabled={!!retouch} aria-label="Diminuir zoom" onClick={() => setZoom(z => Math.max(50, z - 25))}>−</Button>
+                <label className="flex items-center gap-1">Zoom <input type="range" min="50" max="800" step="25" value={zoom} disabled={!!retouch} onChange={event => setZoom(Number(event.target.value))} /> {zoom}%</label>
+                <Button variant="outline" size="sm" disabled={!!retouch} aria-label="Aumentar zoom" onClick={() => setZoom(z => Math.min(800, z + 25))}>+</Button>
+                <Button variant="outline" size="sm" disabled={!!retouch} onClick={() => setZoom(100)}>Enquadrar</Button>
                 <Button variant="outline" size="sm" aria-pressed={compare} disabled={!!retouch} onClick={() => { setShowOriginal(false); setCompare(!compare) }}>Comparar</Button>
               </div>
               <div className="relative flex min-h-[300px] flex-1 items-center justify-center overflow-auto p-4"
@@ -810,7 +813,7 @@ export default function StudioWorkspace() {
                           {image.label && <span className="rounded bg-card px-2 py-1 text-xs">{image.label}</span>}
                           <div className="flex items-center justify-center" style={{ width: `${zoom}%`, minWidth: `${zoom}%` }}>
                             <img src={image.src} alt={image.label || selected.name} className="max-h-[55vh] max-w-full object-contain"
-                              style={zoom === 100 ? undefined : { maxHeight: 'none', width: '100%' }} />
+                              style={zoom <= 100 ? undefined : { maxHeight: 'none', width: '100%' }} />
                           </div>
                         </div>
                       ))}

@@ -96,3 +96,24 @@ export function wornTorsoProjection(measures: Measurements, view: View, body: Re
   const y = neckY + gap * sy
   return { ...p, y, sy, correction: p.sx / sy, transform: `translate(${p.x} ${y}) scale(${p.sx} ${sy})` }
 }
+
+export function snapPlacement(x: number, y: number, area: Rect, enabled: boolean, tolerance = .45) {
+  if (!enabled) return { x, y }
+  const snap = (value: number, targets: number[]) => {
+    const nearest = targets.reduce((best, next) => Math.abs(next - value) < Math.abs(best - value) ? next : best)
+    return Math.abs(nearest - value) <= tolerance ? nearest : value
+  }
+  return { x: snap(x, [area.x + area.w / 2]), y: snap(y, [area.y + area.h / 2]) }
+}
+
+export function moveLayerOrder(layers: Layer[], id: string, direction: -1 | 1) {
+  const index = layers.findIndex(l => l.id === id)
+  if (index < 0) return layers
+  const view = layers[index].view
+  let target = index + direction
+  while (target >= 0 && target < layers.length && layers[target].view !== view) target += direction
+  if (target < 0 || target >= layers.length) return layers
+  const copy = [...layers]
+  ;[copy[index], copy[target]] = [copy[target], copy[index]]
+  return copy
+}

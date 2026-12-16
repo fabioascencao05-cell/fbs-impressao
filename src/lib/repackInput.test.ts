@@ -14,7 +14,8 @@ const page = (items: PlacedItem[]): PackedPage => ({ index: 0, items, usedHeight
 describe('otimizar mantém o tamanho de cada cópia', () => {
   it('preserva cópias ampliadas e reduzidas, IDs e fontes após otimizar duas vezes', () => {
     const current = [page([item('art-0', 8), item('art-1', 2, 9), item('art-2', 4, 12)])]
-    const before = structuredClone(current)
+    // Keep File references: Node structuredClone converts File to Blob.
+    const before = current.map(p => ({ ...p, items: p.items.map(i => ({ ...i })) }))
     const first = optimizeLayout([image], 20, 20, .3, current)
     const second = optimizeLayout([image], 20, 20, .3, first.pages)
     for (const result of [first, second]) {

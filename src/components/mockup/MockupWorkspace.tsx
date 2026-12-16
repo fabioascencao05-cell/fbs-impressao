@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
-import { cameraPercent, fitToPaper, hemCenter, paperSize, placementArea, resizePlacement } from './physicalScene'
+import { cameraPercent, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement } from './physicalScene'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, sleeveMeasurements, VIEW_KEYS, VIEWS, type Garment, type Measurements, type SleeveMeasurements, type View } from './garments'
 import type { renderApproval } from './downloads'
@@ -135,6 +135,12 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   const [view, setView] = useState<View>('front')
   const modeled = draft.modeled ?? false
   const [guides, setGuides] = useState(false)
+  const [rulers, setRulers] = useState(false)
+  const [snap, setSnap] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [compareViews, setCompareViews] = useState(false)
+  const [hiddenIds, setHiddenIds] = useState<string[]>([])
+  const [lockedIds, setLockedIds] = useState<string[]>([])
   const [camera, setCamera] = useState({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })
   const { zoom } = camera
   const [panMode, setPanMode] = useState(false)
@@ -222,7 +228,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     const el = canvasRef.current
     if (!el) return
     function wheel(e: WheelEvent) {
-      if (!e.deltaY || (!(e.ctrlKey || e.metaKey) && !(e.target instanceof Element && e.target.closest('[data-layer]')))) return
+      if (!e.deltaY || (e.shiftKey && !(e.ctrlKey || e.metaKey))) return
       e.preventDefault()
       zoomAt(zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), { x: e.clientX, y: e.clientY })
     }
@@ -243,7 +249,8 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     ? draft.colors.polo[selectedPart] ?? draft.colors.polo.trim ?? colors.collar
     : colors[selectedPart === 'all' ? 'body' : selectedPart]
   const currentLayers = draft.layers.filter(layer => layer.view === view)
-  const selected = currentLayers.find(layer => layer.id === activeId)
+  const selected = currentLayers.find(layer => layer.id === activeId && !lockedIds.includes(layer.id) && !hiddenIds.includes(layer.id))
+  const previewDraft = hiddenIds.length ? { ...draft, layers: draft.layers.filter(layer => !hiddenIds.includes(layer.id)) } : draft
   const editText = selected?.text
   const pendingText = !!editText && (editText.value !== textValue || editText.font !== font || editText.color !== ink || (editText.alignment ?? 'left') !== alignment || (editText.lineSpacing ?? 1.2) !== lineSpacing)
   useEffect(() => {
@@ -393,7 +400,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   }
 
   function selectLayer(layer: Layer) {
-    if (layer.id === activeId) return
+    if (lockedIds.includes(layer.id) || hiddenIds.includes(layer.id) || layer.id === activeId) return
     if (pendingText) {
       addText(true, () => applySelection(layer))
       return
@@ -423,7 +430,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   }
 
   function patchLayer(patch: Partial<Layer>) {
-    if (!selected) return
+    if (!selected || lockedIds.includes(selected.id)) return
     commit({ ...draft, layers: draft.layers.map(layer => layer.id === selected.id ? { ...layer, ...patch } : layer) })
   }
 
@@ -521,8 +528,25 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select'))) return
-      if (busy || event.defaultPrevented || event.isComposing) return
-      if (event.key === 'Delete' && !event.repeat && selected) {
+      if (busy || event.defaultPrevented || event.isComposing || drag.current || pan.current) return
+      if (event.key === 'Escape') { setExpanded(false); setPanMode(false); return }
+      const modifier = event.ctrlKey || event.metaKey
+      if (modifier && event.key.toLowerCase() === 'd' && selected && !pendingText && !event.repeat) {
+        event.preventDefault()
+        const clone = { ...selected, id: crypto.randomUUID(), x: selected.x + 1, y: selected.y + 1 }
+        commit({ ...draft, layers: [...draft.layers, clone] })
+        setActiveId(clone.id)
+        return
+      }
+      if (selected && !pendingText && !modifier && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) {
+        event.preventDefault()
+        const step = event.shiftKey ? 1 : .1
+        patchLayer(dragPosition(Math.round((selected.x + (event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0)) * 100) / 100,
+          Math.round((selected.y + (event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0)) * 100) / 100))
+        return
+      }
+      if (modifier && event.key.toLowerCase() === 'y') { event.preventDefault(); undo(true); return }
+      if (event.key === 'Delete' && !event.repeat && selected && !pendingText) {
         event.preventDefault()
         removeLayer(selected.id)
         return
@@ -534,10 +558,10 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [busy, undo, selected, removeLayer])
+  }, [busy, undo, selected, removeLayer, draft, pendingText, dimensions, measurements, view, ownPhoto, lockedIds])
 
   function startDrag(event: PointerEvent<SVGElement>, layer: Layer, scale = false) {
-    if (drag.current || pan.current || panMode || !event.isPrimary || event.button !== 0 || busy || (pendingText && layer.id !== activeId)) return
+    if (lockedIds.includes(layer.id) || hiddenIds.includes(layer.id) || drag.current || pan.current || panMode || !event.isPrimary || event.button !== 0 || busy || (pendingText && layer.id !== activeId)) return
     const area = event.currentTarget.closest<SVGGElement>('[data-print-area]')
     const inverse = area?.getScreenCTM()?.inverse()
     if (!inverse || !Number.isFinite(inverse.a)) return
@@ -561,17 +585,18 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     const distance = (point: DOMPoint) => Math.hypot(point.x - origin.x, (point.y - origin.y) / active.yCorrection)
     const patch = active.scale
       ? { width: Math.min(150, Math.max(.1, round(origin.width * distance(p) / Math.max(.05, distance(active.start))))) }
-      : dragPosition(round(origin.x + p.x - active.start.x), round(origin.y + p.y - active.start.y))
+      : dragPosition(round(origin.x + p.x - active.start.x), round(origin.y + p.y - active.start.y), snap && !event.altKey)
     active.moved = true
     setDraft(state => ({ ...state, layers: state.layers.map(layer => layer.id === active.id ? { ...layer, ...patch } : layer) }))
   }
 
-  function dragPosition(x: number, y: number) {
+  function dragPosition(x: number, y: number, magnetic = false) {
     // Keep the centre reachable, including seams and the hem beyond the guide.
     const area = placementArea(measurements, view, !!ownPhoto)
+    const point = snapPlacement(x, y, area, magnetic)
     return {
-      x: Math.max(area.x, Math.min(area.x + area.w, x)),
-      y: Math.max(area.y, Math.min(area.y + area.h, y)),
+      x: Math.max(area.x, Math.min(area.x + area.w, point.x)),
+      y: Math.max(area.y, Math.min(area.y + area.h, point.y)),
     }
   }
 
@@ -832,7 +857,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           </Card>
         </aside>
 
-        <section className="mockup-stage">
+        <section className={'mockup-stage' + (expanded ? ' mockup-stage-expanded' : '')}>
           <span className="mockup-save-state" role="status">{!loaded ? 'Carregando projeto…' : storageFailed ? 'Falha ao salvar neste navegador' : saving ? 'Salvando projeto…' : 'Salvo neste navegador'}</span>
           <div className="mockup-stage-bar">
             <div className="mockup-mode" aria-label="Tipo de prévia">
@@ -858,6 +883,14 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             <output>{zoom}%</output>
             <button type="button" onClick={() => setCamera({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })}>Ver peça inteira</button>
             <button type="button" aria-pressed={panMode} onClick={() => setPanMode(value => !value)}>{panMode ? 'Mão ativa' : 'Mão / mover tela'}</button>
+            <button type="button" aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Sair da tela cheia' : 'Tela cheia'}</button>
+          </div>
+          <div className="mockup-editor-tools" role="group" aria-label="Ferramentas do editor">
+            <button type="button" aria-pressed={!panMode} onClick={() => setPanMode(false)}>Seleção</button>
+            <button type="button" aria-pressed={rulers} onClick={() => setRulers(value => !value)}>Réguas cm</button>
+            <button type="button" aria-pressed={snap} onClick={() => setSnap(value => !value)}>Ímã central</button>
+            <button type="button" aria-pressed={compareViews} onClick={() => setCompareViews(value => !value)}>Ver frente e costas</button>
+            {selected && <span>X {fmt(selected.x)} · Y {fmt(selected.y)} · {fmt(selected.width)} × {fmt(selected.width * selected.ratio)} cm · {fmt(selected.angle)}°</span>}
 
 
           </div>
@@ -867,10 +900,11 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             onDragLeave={() => setDraggingOver(false)}
             onDrop={event => { event.preventDefault(); setDraggingOver(false); addImagesToBatch(Array.from(event.dataTransfer.files)) }}>
             <div data-zoom-surface="" onDoubleClick={e => { if (e.target instanceof Element && e.target.closest("[data-layer]")) zoomAt("fit") }} style={{ width: viewport.w ? viewport.w * zoom / 100 : '100%', height: viewport.h ? viewport.h * zoom / 100 : '100%', margin: zoom <= 100 ? 'auto' : 0, display: 'grid', placeItems: 'center', gridTemplate: 'minmax(0, 1fr) / minmax(0, 1fr)' }}>
-              <GarmentPreview draft={draft} view={view} modeled={modeled} selected={activeId} guides={guides} paper={guides ? paper : undefined} onPointerDown={startDrag} />
+              <GarmentPreview draft={previewDraft} view={view} modeled={modeled} selected={selected?.id} guides={guides} rulers={rulers} paper={guides ? paper : undefined} onPointerDown={startDrag} />
             </div>
             {busy && <div className="mockup-loading" role="status">{busy}</div>}
           </div>
+          {compareViews && !expanded && <div className="mockup-compare">{(['front', 'back'] as const).map(face => <button key={face} type="button" aria-pressed={view === face} onClick={() => changeView(face)}><span>{VIEWS[face]}</span><GarmentPreview draft={previewDraft} view={face} modeled={modeled} /></button>)}</div>}
           {modeled && fitted && <PhotoCalibrationPanel key={`${view}:${measurements.width}:${measurements.height}`} draft={draft} view={view}
             onSave={photo => commit({ ...draft, referencePhotos: { ...draft.referencePhotos, [view]: photo } })} />}
           <div className="mockup-paper-controls" aria-label="Fundo da apresentação">
@@ -897,7 +931,8 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
         </section>
 
         <aside className="mockup-controls">
-          <Card title={`Artes do pedido · ${draft.layers.length}`}>
+          <Card title={`Camadas · ${draft.layers.length} artes`}>
+            <p>Ocultar é apenas para editar: todas as artes continuam nos arquivos de aprovação e produção.</p>
             <div className="mockup-library">
               <button type="button" aria-pressed={!allViews} onClick={() => setAllViews(false)}>Nesta vista</button>
               <button type="button" aria-pressed={allViews} onClick={() => setAllViews(true)}>Todas ({draft.layers.length})</button>
@@ -905,15 +940,21 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             {isSleeve(view) && <p>O lado é o de quem veste a peça.</p>}
             {!currentLayers.length && !allViews && <p>Sem estampa em {VIEWS[view].toLowerCase()}.</p>}
             {(allViews ? draft.layers : currentLayers).map(layer => <div key={layer.id} className="mockup-asset">
-              <button type="button" className="mockup-layer" aria-pressed={layer.id === activeId} disabled={pendingText && view !== layer.view}
+              <button type="button" className="mockup-layer" aria-pressed={layer.id === activeId} disabled={lockedIds.includes(layer.id) || hiddenIds.includes(layer.id) || (pendingText && view !== layer.view)}
                 onClick={() => { setView(layer.view); selectLayer(layer) }}>
                 <ArtThumbnail svg={layer.artwork} />
                 <span>{allViews && <strong>{VIEWS[layer.view]} · </strong>}{layer.name}</span>
               </button>
               <button type="button" className="mockup-trash" aria-label={`Excluir ${layer.name} de ${VIEWS[layer.view]}`}
-                disabled={pendingText && layer.id !== activeId} onClick={() => removeLayer(layer.id)}><Trash2 size={16} /></button>
+                disabled={lockedIds.includes(layer.id) || (pendingText && layer.id !== activeId)} onClick={() => removeLayer(layer.id)}><Trash2 size={16} /></button>
+              <div className="mockup-layer-actions">
+                <button type="button" disabled={pendingText} aria-pressed={hiddenIds.includes(layer.id)} onClick={() => { setHiddenIds(ids => ids.includes(layer.id) ? ids.filter(id => id !== layer.id) : [...ids, layer.id]); if (activeId === layer.id) clearTextSelection() }}>{hiddenIds.includes(layer.id) ? 'Mostrar' : 'Ocultar'}</button>
+                <button type="button" disabled={pendingText} aria-pressed={lockedIds.includes(layer.id)} onClick={() => { setLockedIds(ids => ids.includes(layer.id) ? ids.filter(id => id !== layer.id) : [...ids, layer.id]); if (activeId === layer.id) clearTextSelection() }}>{lockedIds.includes(layer.id) ? 'Desbloquear' : 'Bloquear'}</button>
+                <button type="button" aria-label="Trazer camada à frente" disabled={pendingText || lockedIds.includes(layer.id)} onClick={() => { const layers = moveLayerOrder(draft.layers, layer.id, 1); if (layers !== draft.layers) commit({ ...draft, layers }) }}>↑</button>
+                <button type="button" aria-label="Enviar camada para trás" disabled={pendingText || lockedIds.includes(layer.id)} onClick={() => { const layers = moveLayerOrder(draft.layers, layer.id, -1); if (layers !== draft.layers) commit({ ...draft, layers }) }}>↓</button>
+              </div>
             </div>)}
-            {draft.layers.length > 0 && <button type="button" className="mockup-clear" disabled={pendingText}
+            {draft.layers.length > 0 && <button type="button" className="mockup-clear" disabled={pendingText || lockedIds.some(id => draft.layers.some(l => l.id === id))}
               onClick={() => {
                 if (!window.confirm(`Remover as ${draft.layers.length} artes de todas as vistas? O Studio e a fila DTF serão preservados.`)) return
                 commit({ ...draft, layers: [] })
@@ -931,7 +972,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           </Card>
 
           {selected && <Card key={selected.id} title="Medida e posição">
-            <p>Medidas da área visível da arte, sem margens transparentes. Branco e preto também contam como impressão.</p>
+            <p>Setas movem 1 mm; Shift + setas, 1 cm. Ctrl+D duplica. Medidas da área visível da arte, sem margens transparentes. Branco e preto também contam como impressão.</p>
             <label className="mockup-field"><span>Local da arte</span>
               <select value={view} onChange={event => {
                 const face = event.target.value as View
@@ -963,6 +1004,8 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             </>}
             <div className="mockup-presets">
               <button type="button" onClick={() => placeAt('center')}>Centro</button>
+              <button type="button" onClick={() => patchLayer({ x: dimensions.w / 2 })}>Centralizar X</button>
+              <button type="button" onClick={() => patchLayer({ y: placementArea(measurements, view, !!ownPhoto).h / 2 })}>Centralizar Y</button>
               <button type="button" onClick={() => placeAt('top')}>{isSleeve(view) ? 'Topo' : view === 'back' ? 'Nuca' : 'Peito central'}</button>
               {view === 'front' && <button type="button" onClick={() => placeAt('left')}>Peito esquerdo</button>}
               {view === 'front' && <button type="button" onClick={() => placeAt('right')}>Peito direito</button>}

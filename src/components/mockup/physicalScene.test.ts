@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cameraPercent, fitToPaper, hemCenter, paperSize, placementArea, resizePlacement, studioPhotoHeightScale, torsoProjection, wornTorsoProjection } from './physicalScene'
+import { cameraPercent, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement, studioPhotoHeightScale, torsoProjection, wornTorsoProjection } from './physicalScene'
 import { newDraft } from './draft'
 import { sizeFor } from './garments'
 import { studioPhotoScene } from './studioPhotos'
@@ -88,4 +88,18 @@ describe('movimento e zoom independentes da escala física', () => {
   it('limita a câmera sem alterar medidas', () => {
     expect([cameraPercent(10), cameraPercent(127), cameraPercent(1300)]).toEqual([50, 130, 1200])
   })
+})
+
+it('encaixa no eixo apenas dentro da tolerância e permite movimento livre', () => {
+  const area = { x: -4, y: 0, w: 55, h: 74 }
+  expect(snapPlacement(23.3, 37.2, area, true)).toEqual({ x: 23.5, y: 37 })
+  expect(snapPlacement(22, 35, area, true)).toEqual({ x: 22, y: 35 })
+  expect(snapPlacement(23.3, 37.2, area, false)).toEqual({ x: 23.3, y: 37.2 })
+})
+it('reordena somente camadas da mesma vista sem modificar a matriz', () => {
+  const item = (id: string, view: 'front' | 'back') => ({ id, view, name: id, x: 20, y: 20, width: 9, ratio: .5, angle: 0, artwork: '' })
+  const layers = [item('a','back'), item('b','front'), item('c','back')]
+  expect(moveLayerOrder(layers, 'a', 1).map(l => l.id)).toEqual(['c','b','a'])
+  expect(moveLayerOrder(layers, 'a', -1)).toBe(layers)
+  expect(layers.map(l => l.id)).toEqual(['a','b','c'])
 })

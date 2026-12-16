@@ -156,3 +156,15 @@
 .mockup-stage-canvas[data-pan=true], .mockup-stage-canvas[data-pan=true] * { cursor:grab !important; }
 .mockup-stage-canvas[data-pan=true]:active, .mockup-stage-canvas[data-pan=true]:active * { cursor:grabbing !important; }
 .mockup-zoom button[aria-pressed=true] { background:#82f2df;color:#0b2633; }
+
+.mockup-editor-tools {display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 10px;background:#253348;color:#e6edf5;font-size:12px}
+.mockup-editor-tools button,.mockup-layer-actions button {border:1px solid #77889970;border-radius:5px;padding:5px 7px;font-size:12px}
+.mockup-editor-tools button[aria-pressed=true],.mockup-layer-actions button[aria-pressed=true] {background:#82f2df;color:#0b2633}
+.mockup-editor-tools span {font-variant-numeric:tabular-nums}
+.mockup-layer-actions {grid-column:1/-1;display:flex;gap:4px;flex-wrap:wrap;padding-bottom:4px}
+.mockup-layer-actions button:disabled {opacity:.4}
+.mockup-stage.mockup-stage-expanded {position:fixed;inset:8px;z-index:100;overflow:auto;box-shadow:0 0 0 100vmax #101722b0}
+.mockup-stage-expanded .mockup-stage-canvas {height:calc(100dvh - 190px);min-height:280px}
+.mockup-compare {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:7px}
+.mockup-compare button {display:grid;grid-template-rows:auto minmax(0,1fr);height:185px;min-width:0;border:1px solid #8997a8;border-radius:8px;overflow:hidden;font-size:12px}
+.mockup-compare button[aria-pressed=true] {border:2px solid #19bda5}

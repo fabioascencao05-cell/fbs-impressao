@@ -17,7 +17,8 @@ function image(id: string, widthCm: number, heightCm: number, quantity = 1): Gan
 describe('extensão automática de até 15 cm', () => {
   it('encaixa uma arte de 108 cm sem reduzir nem cortar, mantendo o pedido em 100 cm', () => {
     const images = [image('comprida', 57, 108)]
-    const original = structuredClone(images)
+    // Snapshot the scalar fields without converting File into Blob in Node.
+    const original = images.map(i => ({ ...i }))
     const result = optimizeLayout(images, 100, 57, .3)
     expect(result.unplaced).toEqual([])
     expect(result.pages).toHaveLength(1)

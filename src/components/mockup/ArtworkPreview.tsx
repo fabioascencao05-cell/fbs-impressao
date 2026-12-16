@@ -8,6 +8,7 @@ import { paperSize, type PaperGuide } from './physicalScene'
 export interface ArtworkControls {
   selected?: string
   guides?: boolean
+  rulers?: boolean
   paper?: PaperGuide
   onPointerDown?: (event: PointerEvent<SVGElement>, layer: Layer, handle?: boolean) => void
 }
@@ -30,7 +31,7 @@ export function ArtworkPaint({ layers, transform, inkFilter, yCorrection = 1 }: 
   </g>
 }
 
-export function ArtworkEditor({ layerItems, view, draft, transform, selected, guides, paper, onPointerDown, yCorrection = 1 }: ArtworkControls & {
+export function ArtworkEditor({ layerItems, view, draft, transform, selected, guides, rulers, paper, onPointerDown, yCorrection = 1 }: ArtworkControls & {
   layerItems: Layer[]; view: View; draft: Draft; transform: string; yCorrection?: number
 }) {
   const size = sizeFor(draft.sizes[draft.garment], view)
@@ -38,6 +39,11 @@ export function ArtworkEditor({ layerItems, view, draft, transform, selected, gu
   const sheetX = size.w / 2 - (sheet?.w ?? 0) / 2
   const sheetY = size.h / 2 - (sheet?.h ?? 0) / 2
   return <g transform={transform} data-print-area={view} data-art-y-scale={yCorrection}>
+    {rulers && <g pointerEvents="none" aria-hidden="true" fill="#067d91" stroke="#067d91" strokeWidth=".12">
+      <path d={`M0 0 H${size.w} M0 0 V${size.h}`} fill="none" />
+      {Array.from({ length: Math.floor(size.w / 2) + 1 }, (_, i) => i * 2).map(x => <g key={x}><path d={`M${x} 0 v${x % 10 === 0 ? 1.3 : .7}`} />{x % 10 === 0 && <text x={x} y="-0.6" stroke="none" fontSize="1.5" textAnchor="middle">{x}</text>}</g>)}
+      {Array.from({ length: Math.floor(size.h / 2) + 1 }, (_, i) => i * 2).map(y => <g key={y}><path d={`M0 ${y} h${y % 10 === 0 ? 1.3 : .7}`} />{y % 10 === 0 && <text x="-0.5" y={y} stroke="none" fontSize="1.5" textAnchor="end">{y}</text>}</g>)}
+    </g>}
     {guides && sheet && paper && <g data-paper={paper.format} data-width-cm={sheet.w} data-height-cm={sheet.h} pointerEvents="none">
       <rect x={sheetX} y={sheetY} width={sheet.w} height={sheet.h} fill="#fff" fillOpacity=".12" stroke="#0784bc" strokeWidth=".16" strokeDasharray=".7 .35" />
     </g>}
