@@ -23,3 +23,5 @@
 .is-brush:hover .rt-cursor{display:block}
 .is-brush .rt-area{pointer-events:none}
 @media(max-width:700px){.rt-bar{padding:8px;gap:5px}.rt-bar button:not([class]){padding:6px}.rt-bar strong{display:none}.rt-bar input[type=number]{width:62px}}
+
+.rt-polygon{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}

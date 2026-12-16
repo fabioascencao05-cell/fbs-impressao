@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
-import { cameraPercent, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement } from './physicalScene'
+import { cameraPercent, distributeLayers, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement } from './physicalScene'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, sleeveMeasurements, VIEW_KEYS, VIEWS, type Garment, type Measurements, type SleeveMeasurements, type View } from './garments'
 import type { renderApproval } from './downloads'
@@ -503,6 +503,24 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     commit({ ...draft, colors: { ...draft.colors, [draft.garment]: next } })
   }
 
+  function distributeCurrent(axis: 'x' | 'y') {
+    const chosen = currentLayers.filter(layer => !lockedIds.includes(layer.id) && !hiddenIds.includes(layer.id))
+    const area = placementArea(measurements, view, !!ownPhoto)
+    // Leave 1 cm at the seam and keep the existing other-axis position.
+    const inset = { x: area.x + 1, y: area.y + 1, w: area.w - 2, h: area.h - 2 }
+    const moved = distributeLayers(chosen, inset, axis)
+    if (!moved || moved.some(layer => outsidePrintArea({ ...layer, x: layer.x - area.x, y: layer.y - area.y }, area, draft.garment))) {
+      toast({ title: 'Não foi possível distribuir', description: 'Confira se as artes cabem na área e não cruzam a abertura da polo.' }); return
+    }
+    // Reject a new intersection with any locked or temporarily hidden layer.
+    const fixed = currentLayers.filter(layer => !chosen.some(c => c.id === layer.id)).map(layerBounds)
+    if (moved.some(layer => { const b = layerBounds(layer); return fixed.some(a => a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y) })) {
+      toast({ title: 'Camada protegida', description: 'A distribuição cruzaria uma arte bloqueada ou oculta.' }); return
+    }
+    const byId = new Map(moved.map(l => [l.id,l]))
+    commit({ ...draft, layers: draft.layers.map(l => byId.get(l.id) ?? l) })
+  }
+
   function placeAt(place: 'left' | 'right' | 'center' | 'top' | 'bottom') {
     if (!selected) return
     const x = place === 'left' ? dimensions.w * .72 : place === 'right' ? dimensions.w * .28 : dimensions.w / 2
@@ -933,6 +951,11 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
         <aside className="mockup-controls">
           <Card title={`Camadas · ${draft.layers.length} artes`}>
             <p>Ocultar é apenas para editar: todas as artes continuam nos arquivos de aprovação e produção.</p>
+            <div className="mockup-presets">
+              <button type="button" disabled={pendingText || currentLayers.filter(l => !lockedIds.includes(l.id) && !hiddenIds.includes(l.id)).length < 2} onClick={() => distributeCurrent('x')}>Distribuir horizontal</button>
+              <button type="button" disabled={pendingText || currentLayers.filter(l => !lockedIds.includes(l.id) && !hiddenIds.includes(l.id)).length < 2} onClick={() => distributeCurrent('y')}>Distribuir vertical</button>
+            </div>
+            <p>Distribui as artes visíveis e desbloqueadas desta vista, mantendo seus tamanhos.</p>
             <div className="mockup-library">
               <button type="button" aria-pressed={!allViews} onClick={() => setAllViews(false)}>Nesta vista</button>
               <button type="button" aria-pressed={allViews} onClick={() => setAllViews(true)}>Todas ({draft.layers.length})</button>

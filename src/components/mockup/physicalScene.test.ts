@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cameraPercent, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement, studioPhotoHeightScale, torsoProjection, wornTorsoProjection } from './physicalScene'
+import { cameraPercent, distributeLayers, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement, studioPhotoHeightScale, torsoProjection, wornTorsoProjection } from './physicalScene'
 import { newDraft } from './draft'
 import { sizeFor } from './garments'
 import { studioPhotoScene } from './studioPhotos'
@@ -102,4 +102,14 @@ it('reordena somente camadas da mesma vista sem modificar a matriz', () => {
   expect(moveLayerOrder(layers, 'a', 1).map(l => l.id)).toEqual(['c','b','a'])
   expect(moveLayerOrder(layers, 'a', -1)).toBe(layers)
   expect(layers.map(l => l.id)).toEqual(['a','b','c'])
+})
+
+it('distribui pelas bordas rotacionadas com espaços iguais e conserva medidas', () => {
+  const item = (id: string, x: number, width: number, angle = 0) => ({ id, view:'back' as const, name:id,x,y:20,width,ratio:.5,angle,artwork:'' })
+  const layers = [item('a',5,10),item('b',15,8,90),item('c',30,12)]
+  const moved = distributeLayers(layers,{x:0,y:0,w:50,h:74},'x')!
+  expect(moved.map(l=>l.x)).toEqual([5,24,44])
+  expect(moved.map(l=>[l.width,l.ratio,l.angle,l.y])).toEqual(layers.map(l=>[l.width,l.ratio,l.angle,l.y]))
+  expect(layers.map(l=>l.x)).toEqual([5,15,30])
+  expect(distributeLayers(layers,{x:0,y:0,w:26,h:74},'x')).toBeUndefined()
 })

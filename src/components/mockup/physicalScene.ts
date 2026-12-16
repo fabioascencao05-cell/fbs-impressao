@@ -117,3 +117,28 @@ export function moveLayerOrder(layers: Layer[], id: string, direction: -1 | 1) {
   ;[copy[index], copy[target]] = [copy[target], copy[index]]
   return copy
 }
+
+
+// Keep sizes, rotations and artwork unchanged. Equal spacing uses the visible
+// rotated bounding boxes, rather than center-to-center distance.
+export function distributeLayers(layers: Layer[], area: Rect, axis: 'x' | 'y', gap = .5): Layer[] | undefined {
+  if (layers.length < 2 || layers.some(l => l.view !== layers[0].view)) return
+  const items = layers.map(layer => {
+    const r = layer.angle * Math.PI / 180
+    const w = layer.width, h = w * layer.ratio
+    const extent = axis === 'x' ? Math.abs(w * Math.cos(r)) + Math.abs(h * Math.sin(r)) : Math.abs(w * Math.sin(r)) + Math.abs(h * Math.cos(r))
+    return { layer, extent }
+  }).sort((a,b) => a.layer[axis] - b.layer[axis])
+  const total = items.reduce((sum,item) => sum + item.extent,0)
+  const size = axis === 'x' ? area.w : area.h
+  const min = area[axis]
+  if (total + (items.length - 1) * gap > size + 1e-6) return
+  const spacing = (size - total) / (items.length - 1)
+  let cursor = min
+  const positions = new Map<string, number>()
+  for (const item of items) {
+    positions.set(item.layer.id, cursor + item.extent / 2)
+    cursor += item.extent + spacing
+  }
+  return layers.map(layer => ({ ...layer, [axis]: positions.get(layer.id)! }))
+}

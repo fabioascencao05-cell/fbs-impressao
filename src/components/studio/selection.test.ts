@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fit, select, cut } from './selection'
+import { fit, select, cut, polygonBounds, cutPolygon } from './selection'
 describe('recorte em pixels do arquivo', () => {
   it('aceita os quatro sentidos sem alterar a escala', () => {
     for (const dx of [-200, 200]) for (const dy of [-150, 150]) {
@@ -30,4 +30,23 @@ describe('recorte em pixels do arquivo', () => {
       else Reflect.deleteProperty(globalThis,'document')
     }
   })
+})
+
+it('mede o contorno livre nos pixels originais e rejeita linhas sem área', () => {
+  expect(polygonBounds([{x:20,y:30},{x:120,y:30},{x:80,y:90}])).toEqual({x:20,y:30,w:100,h:60,round:false})
+  expect(polygonBounds([{x:0,y:0},{x:10,y:10},{x:20,y:20}])).toBeUndefined()
+  expect(polygonBounds([{x:0,y:0},{x:10,y:10}])).toBeUndefined()
+})
+it('recorta o polígono sem reamostrar os pixels', () => {
+  const calls: unknown[] = []
+  const ctx = { beginPath(){}, moveTo(...p: number[]){calls.push(p)}, lineTo(...p: number[]){calls.push(p)}, closePath(){}, clip(){calls.push('clip')}, drawImage(...args: unknown[]){calls.push(args.slice(1))} }
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', {configurable:true,value:{createElement:()=>({getContext:()=>ctx})}})
+  try {
+    const source = {width:200,height:200} as HTMLCanvasElement
+    const out = cutPolygon(source,[{x:20,y:30},{x:120,y:30},{x:80,y:90}])
+    expect([out.width,out.height]).toEqual([100,60])
+    expect(calls).toEqual([[0,0],[100,0],[60,60],'clip',[20,30,100,60,0,0,100,60]])
+    expect(()=>cutPolygon(source,[{x:-1,y:0},{x:20,y:0},{x:0,y:20}])).toThrow()
+  } finally { if(old) Object.defineProperty(globalThis,'document',old); else Reflect.deleteProperty(globalThis,'document') }
 })
