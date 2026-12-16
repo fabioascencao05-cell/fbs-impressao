@@ -1,5 +1,5 @@
 import { approvalViews } from './proofLayout'
-import { memo, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowDownToLine, ArrowRight, Copy, ImagePlus, Redo2, Shirt, Trash2, Type, Undo2, UserRound } from 'lucide-react'
@@ -135,7 +135,8 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   const [view, setView] = useState<View>('front')
   const modeled = draft.modeled ?? false
   const [guides, setGuides] = useState(false)
-  const [zoom, setZoom] = useState(100)
+  const [camera, setCamera] = useState({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })
+  const { zoom } = camera
   const female = draft.garment === 'basic' && !!draft.femaleModel
   const paper = draft.paperGuide ?? { format: 'A4' as const, landscape: false }
   const [allViews, setAllViews] = useState(false)
@@ -168,17 +169,51 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   const drag = useRef<Drag>()
   const fileRef = useRef<HTMLInputElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    setCamera({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })
+  }, [view, modeled, draft.garment, female])
+
+  const zoomAt = useCallback((percent: number | 'fit', point?: { x: number; y: number }) => {
+    const el = canvasRef.current
+    const surface = el?.querySelector<HTMLElement>('[data-zoom-surface]')
+    if (!el || !surface || drag.current) return
+    const frame = el.getBoundingClientRect()
+    const content = surface.getBoundingClientRect()
+    if (!content.width || !content.height) return
+    const art = Array.from(el.querySelectorAll<SVGRectElement>('rect[data-layer]'))
+      .find(rect => rect.dataset.layer === activeId)?.getBoundingClientRect()
+    const focus = point ?? (art ? { x: art.left + art.width / 2, y: art.top + art.height / 2 }
+      : { x: frame.left + el.clientWidth / 2, y: frame.top + el.clientHeight / 2 })
+    const target = percent === 'fit'
+      ? art ? zoom * .72 * Math.min(el.clientWidth / art.width, el.clientHeight / art.height) : 100
+      : percent
+    setCamera({
+      zoom: Math.max(50, Math.min(1200, Math.round(target / 10) * 10)),
+      x: (focus.x - content.left) / content.width, y: (focus.y - content.top) / content.height,
+      dx: point ? (point.x - frame.left) / el.clientWidth : .5,
+      dy: point ? (point.y - frame.top) / el.clientHeight : .5,
+    })
+  }, [activeId, zoom])
+
+  useLayoutEffect(() => {
+    const el = canvasRef.current
+    const surface = el?.querySelector<HTMLElement>('[data-zoom-surface]')
+    if (!el || !surface) return
+    el.scrollLeft = camera.x * surface.offsetWidth - camera.dx * el.clientWidth
+    el.scrollTop = camera.y * surface.offsetHeight - camera.dy * el.clientHeight
+  }, [camera])
+
   useEffect(() => {
     const el = canvasRef.current
     if (!el) return
     function wheel(e: WheelEvent) {
-      if (!(e.ctrlKey || e.metaKey) || !e.deltaY) return
+      if (!e.deltaY || (!(e.ctrlKey || e.metaKey) && !(e.target instanceof Element && e.target.closest('[data-layer]')))) return
       e.preventDefault()
-      setZoom(z => Math.max(50, Math.min(500, z + (e.deltaY < 0 ? 20 : -20))))
+      zoomAt(zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), { x: e.clientX, y: e.clientY })
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
-  }, [loaded])
+  }, [loaded, zoom, zoomAt])
   const workspaceRef = useRef<HTMLElement>(null)
   const latestDraft = useRef<Draft>()
 
@@ -770,16 +805,22 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               {VIEWS[face]} {draft.layers.some(layer => layer.view === face) && <span aria-label="com arte">•</span>}
             </button>)}
           </div>
-          <div className="mockup-inline">
-            <label className="mockup-inline" title="Ctrl + rolagem para ampliar">Zoom <input type="range" min="50" max="500" step="10" value={zoom} onChange={e => setZoom(Number(e.target.value))} /> {zoom}%</label>
-            <button type="button" onClick={() => setZoom(100)}>Ajustar à tela</button>
+          <div className="mockup-zoom" role="group" aria-label="Zoom do mockup">
+            <button type="button" className="zoom-art" disabled={!selected} onClick={() => zoomAt('fit')}>Ampliar arte</button>
+            <button type="button" aria-label="Diminuir zoom" onClick={() => zoomAt(zoom / 1.25)}>−</button>
+            <input type="range" aria-label="Zoom" min="50" max="1200" step="10" value={zoom} onChange={e => zoomAt(Number(e.target.value))} />
+            <button type="button" aria-label="Aumentar zoom" onClick={() => zoomAt(zoom * 1.25)}>+</button>
+            <output>{zoom}%</output>
+            <button type="button" onClick={() => zoomAt(100)}>Ver peça inteira</button>
+
+
           </div>
           <div data-torso={!isSleeve(view) && !ownPhoto} ref={canvasRef} tabIndex={-1} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`} style={{ overflow: 'auto', touchAction: 'pan-x pan-y' }}
             onPointerMove={moveDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}
             onDragOver={event => { event.preventDefault(); setDraggingOver(true) }}
             onDragLeave={() => setDraggingOver(false)}
             onDrop={event => { event.preventDefault(); setDraggingOver(false); addImagesToBatch(Array.from(event.dataTransfer.files)) }}>
-            <div style={{ width: zoom + '%', height: zoom + '%', placeSelf: zoom > 100 ? 'start' : 'center', display: 'grid', placeItems: 'center', gridTemplate: '100% / 100%' }}>
+            <div data-zoom-surface="" onDoubleClick={e => { if (e.target instanceof Element && e.target.closest("[data-layer]")) zoomAt("fit") }} style={{ width: zoom + '%', height: zoom + '%', placeSelf: zoom > 100 ? 'start' : 'center', display: 'grid', placeItems: 'center', gridTemplate: '100% / 100%' }}>
               <GarmentPreview draft={draft} view={view} modeled={modeled} selected={activeId} guides={guides} paper={guides ? paper : undefined} onPointerDown={startDrag} />
             </div>
             {busy && <div className="mockup-loading" role="status">{busy}</div>}

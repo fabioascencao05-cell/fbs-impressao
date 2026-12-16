@@ -140,3 +140,11 @@
 .order-list b{color:#78ead4}.order-list span{max-width:160px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .order-bar small{max-width:235px;color:#bdd1de}.proof-picks{display:grid;gap:6px;font-size:12px}.proof-picks button{text-align:left;color:hsl(var(--foreground));text-decoration:underline}.proof-picks label{display:flex;align-items:center;gap:6px}
 @media(max-width:800px){.order-bar{flex-wrap:wrap}.order-list{order:3;flex-basis:100%}.order-bar small{flex:1}}
+
+.mockup-zoom {display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 12px;background:#101c2b;color:#fff;font-size:13px}
+.mockup-zoom input {flex:1;min-width:64px;width:90px;accent-color:#82f2df}
+.mockup-zoom output {font-variant-numeric:tabular-nums;min-width:48px;text-align:center}
+.mockup-zoom button {background:#263b52;color:white;border-radius:7px;min-height:34px;min-width:34px;padding:5px 10px;font-weight:600}
+.mockup-zoom .zoom-art {background:#82f2df;color:#0b2633}
+.mockup-zoom button:disabled {opacity:.48}
+.mockup-stage-canvas {overflow-anchor:none}
