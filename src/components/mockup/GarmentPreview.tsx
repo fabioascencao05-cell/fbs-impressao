@@ -9,7 +9,7 @@ import { expandFrame } from './proofLayout'
 import { wornTorsoProjection, wornBody, sleevePhotoPath, frameWithPaper, guideCenter } from './physicalScene'
 import { ArtworkEditor, ArtworkMarkers, ArtworkPaint, type ArtworkControls } from './ArtworkPreview'
 import { GARMENTS, isSleeve, panelFor, PHOTO_HEIGHT, PHOTO_URL, PHOTO_WIDTH, sizeFor, sleeveMeasurements, VIEWS, type Rect, type View } from './garments'
-import { studioProduct, photoPaths, projectionTransform, STUDIO_HEIGHT, STUDIO_WIDTH, studioPhotoScene, type PhotoAssets, type PhotoDetail, type PrintProjection } from './studioPhotos'
+import { photoPaths, projectionTransform, STUDIO_HEIGHT, STUDIO_WIDTH, studioPhotoScene, type PhotoAssets, type PhotoDetail, type PrintProjection } from './studioPhotos'
 
 interface PreviewProps extends ArtworkControls {
   draft: Draft
