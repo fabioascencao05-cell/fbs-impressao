@@ -8,13 +8,13 @@ import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
-import { fitToPaper, paperSize, resizePlacement } from './physicalScene'
+import { cameraPercent, fitToPaper, hemCenter, paperSize, placementArea, resizePlacement } from './physicalScene'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, sleeveMeasurements, VIEW_KEYS, VIEWS, type Garment, type Measurements, type SleeveMeasurements, type View } from './garments'
 import type { renderApproval } from './downloads'
 import type { ProofAudience } from './proofLayout'
 import { GarmentPreview } from './GarmentPreview'
-import { visualWidth, DEFAULT_BACKGROUND, presentationBackground } from './presentation'
+import { DEFAULT_BACKGROUND, presentationBackground } from './presentation'
 import { PhotoCalibrationPanel } from './PhotoCalibrationPanel'
 import { referencePhotoFor } from './referencePhoto'
 import { studioProduct } from './studioPhotos'
@@ -77,8 +77,8 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 interface Drag {
   id: string
   pointerId: number
-  inverse: DOMMatrix
   start: DOMPoint
+  yCorrection: number
   layer: Layer
   scale: boolean
   original: Draft
@@ -137,6 +137,9 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   const [guides, setGuides] = useState(false)
   const [camera, setCamera] = useState({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })
   const { zoom } = camera
+  const [panMode, setPanMode] = useState(false)
+  const [viewport, setViewport] = useState({ w: 0, h: 0 })
+  const pan = useRef<{ pointerId: number; x: number; y: number; left: number; top: number }>()
   const female = draft.garment === 'basic' && !!draft.femaleModel
   const paper = draft.paperGuide ?? { format: 'A4' as const, landscape: false }
   const [allViews, setAllViews] = useState(false)
@@ -170,6 +173,18 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   const fileRef = useRef<HTMLInputElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const updateSize = () => {
+      const w = el.clientWidth, h = el.clientHeight
+      if (w && h) setViewport(old => old.w === w && old.h === h ? old : { w, h })
+    }
+    updateSize()
+    const observer = new ResizeObserver(updateSize)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [loaded])
+  useLayoutEffect(() => {
     setCamera({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })
   }, [view, modeled, draft.garment, female])
 
@@ -188,7 +203,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
       ? art ? zoom * .72 * Math.min(el.clientWidth / art.width, el.clientHeight / art.height) : 100
       : percent
     setCamera({
-      zoom: Math.max(50, Math.min(1200, Math.round(target / 10) * 10)),
+      zoom: cameraPercent(target),
       x: (focus.x - content.left) / content.width, y: (focus.y - content.top) / content.height,
       dx: point ? (point.x - frame.left) / el.clientWidth : .5,
       dy: point ? (point.y - frame.top) / el.clientHeight : .5,
@@ -199,9 +214,9 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     const el = canvasRef.current
     const surface = el?.querySelector<HTMLElement>('[data-zoom-surface]')
     if (!el || !surface) return
-    el.scrollLeft = camera.x * surface.offsetWidth - camera.dx * el.clientWidth
-    el.scrollTop = camera.y * surface.offsetHeight - camera.dy * el.clientHeight
-  }, [camera])
+    el.scrollLeft = surface.offsetLeft + camera.x * surface.offsetWidth - camera.dx * el.clientWidth
+    el.scrollTop = surface.offsetTop + camera.y * surface.offsetHeight - camera.dy * el.clientHeight
+  }, [camera, viewport])
 
   useEffect(() => {
     const el = canvasRef.current
@@ -251,21 +266,14 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
 
   const relevantPpi = selected ? layerPpi(selected) : undefined
   const warnings = draft.layers.filter(layer => {
-    const area = sizeFor(measurements, layer.view)
-    if (isSleeve(layer.view) || referencePhotoFor(draft, layer.view, modeled)) return outsidePrintArea(layer, area, draft.garment)
-    // The guide is inset. Allow the actual garment width and the hem.
-    const gap = layer.view === 'front' ? measurements.frontNeckGap : measurements.backNeckGap
-    return outsidePrintArea({ ...layer, x: layer.x + (measurements.width - area.w) / 2 },
-      { w: measurements.width, h: measurements.height - (gap ?? 2) }, draft.garment)
+    const area = placementArea(measurements, layer.view, !!referencePhotoFor(draft, layer.view, modeled))
+    return outsidePrintArea({ ...layer, x: layer.x - area.x, y: layer.y - area.y }, area, draft.garment)
   })
   const nearEdge = draft.layers.some(layer => {
     if (isSleeve(layer.view) || referencePhotoFor(draft, layer.view, modeled)) return false
     const box = layerBounds(layer)
-    const half = sizeFor(measurements, layer.view).w / 2
-    const base = visualWidth(draft.garment, fitted)
-    const gap = layer.view === 'front' ? measurements.frontNeckGap : measurements.backNeckGap
-    return Math.max(half - box.x, box.x + box.w - half) > base * .46 ||
-      box.y + box.h + (gap ?? 2) > base * (layer.view === 'front' ? 1.26 : 1.46)
+    const area = placementArea(measurements, layer.view)
+    return box.x < area.x + 1 || box.x + box.w > area.x + area.w - 1 || box.y + box.h > area.h - 1
   })
   const warnHere = warnings.some(layer => layer.view === view)
   const exportBlocked = format === 'print-zip'
@@ -322,7 +330,12 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
         }
       }
       if (alive) {
-        const recovered = next.layers.map(layer => recoverLostLayer(layer, sizeFor(next.sizes[next.garment], layer.view), next.garment))
+        const recovered = next.layers.map(layer => {
+          const area = placementArea(next.sizes[next.garment], layer.view, !!referencePhotoFor(next, layer.view, !!next.modeled))
+          const shifted = { ...layer, x: layer.x - area.x, y: layer.y - area.y }
+          const repaired = recoverLostLayer(shifted, area, next.garment)
+          return repaired === shifted ? layer : { ...repaired, x: repaired.x + area.x, y: repaired.y + area.y }
+        })
         if (recovered.some((layer, i) => layer !== next.layers[i])) {
           history.current = [next]
           setDraft({ ...next, layers: recovered, revision: (next.revision ?? 1) + 1, updatedAt: Date.now() })
@@ -486,7 +499,12 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   function placeAt(place: 'left' | 'right' | 'center' | 'top' | 'bottom') {
     if (!selected) return
     const x = place === 'left' ? dimensions.w * .72 : place === 'right' ? dimensions.w * .28 : dimensions.w / 2
-    const y = place === 'left' || place === 'right' ? 10 : place === 'top' ? dimensions.h * .17 : place === 'bottom' ? dimensions.h * .83 : dimensions.h * .35
+    if (place === 'bottom') {
+      const area = placementArea(measurements, view, !!ownPhoto)
+      patchLayer({ x, y: hemCenter(area, layerBounds(selected).h) })
+      return
+    }
+    const y = place === 'left' || place === 'right' ? 10 : place === 'top' ? dimensions.h * .17 : dimensions.h * .35
     patchLayer(guidedPosition(selected, dimensions, draft.garment, x, y))
   }
 
@@ -519,25 +537,28 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   }, [busy, undo, selected, removeLayer])
 
   function startDrag(event: PointerEvent<SVGElement>, layer: Layer, scale = false) {
-    if (drag.current || !event.isPrimary || event.button !== 0 || busy || (pendingText && layer.id !== activeId)) return
-    const inverse = canvasRef.current?.querySelector<SVGGElement>('[data-print-area]')?.getScreenCTM()?.inverse()
+    if (drag.current || pan.current || panMode || !event.isPrimary || event.button !== 0 || busy || (pendingText && layer.id !== activeId)) return
+    const area = event.currentTarget.closest<SVGGElement>('[data-print-area]')
+    const inverse = area?.getScreenCTM()?.inverse()
     if (!inverse || !Number.isFinite(inverse.a)) return
     const start = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse)
     event.preventDefault()
     canvasRef.current?.focus({ preventScroll: true })
     canvasRef.current?.setPointerCapture(event.pointerId)
     selectLayer(layer)
-    drag.current = { id: layer.id, pointerId: event.pointerId, inverse, start, layer, scale, original: draft, moved: false }
+    drag.current = { id: layer.id, pointerId: event.pointerId, start, yCorrection: Number(area?.dataset.artYScale) || 1, layer, scale, original: draft, moved: false }
   }
 
   function moveDrag(event: PointerEvent) {
     const active = drag.current
     if (!active || event.pointerId !== active.pointerId) return
-    if (!(event.buttons & 1)) return stopDrag(event)
-    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(active.inverse)
+    if (event.pointerType === 'mouse' && !(event.buttons & 1)) return stopDrag(event)
+    const inverse = canvasRef.current?.querySelector<SVGGElement>('[data-print-area]')?.getScreenCTM()?.inverse()
+    if (!inverse || !Number.isFinite(inverse.a)) return
+    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse)
     const origin = active.layer
     const round = (n: number) => Math.round(n * 100) / 100
-    const distance = (point: DOMPoint) => Math.hypot(point.x - origin.x, point.y - origin.y)
+    const distance = (point: DOMPoint) => Math.hypot(point.x - origin.x, (point.y - origin.y) / active.yCorrection)
     const patch = active.scale
       ? { width: Math.min(150, Math.max(.1, round(origin.width * distance(p) / Math.max(.05, distance(active.start))))) }
       : dragPosition(round(origin.x + p.x - active.start.x), round(origin.y + p.y - active.start.y))
@@ -547,11 +568,35 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
 
   function dragPosition(x: number, y: number) {
     // Keep the centre reachable, including seams and the hem beyond the guide.
-    const margin = isSleeve(view) || ownPhoto ? 0 : measurements.width * .16
+    const area = placementArea(measurements, view, !!ownPhoto)
     return {
-      x: Math.max(-margin, Math.min(dimensions.w + margin, x)),
-      y: Math.max(-margin, Math.min(dimensions.h + measurements.height * .25, y)),
+      x: Math.max(area.x, Math.min(area.x + area.w, x)),
+      y: Math.max(area.y, Math.min(area.y + area.h, y)),
     }
+  }
+
+  function startPan(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current || pan.current || (!panMode && event.button !== 1) || (event.button !== 0 && event.button !== 1)) return
+    event.preventDefault()
+    event.stopPropagation()
+    const el = event.currentTarget
+    el.setPointerCapture(event.pointerId)
+    pan.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, left: el.scrollLeft, top: el.scrollTop }
+  }
+
+  function moveCanvas(event: PointerEvent<HTMLDivElement>) {
+    const active = pan.current
+    if (active?.pointerId === event.pointerId) {
+      event.currentTarget.scrollLeft = active.left + active.x - event.clientX
+      event.currentTarget.scrollTop = active.top + active.y - event.clientY
+      return
+    }
+    moveDrag(event)
+  }
+
+  function stopCanvas(event: PointerEvent<HTMLDivElement>) {
+    if (pan.current?.pointerId === event.pointerId) pan.current = undefined
+    stopDrag(event)
   }
 
   function stopDrag(event: PointerEvent) {
@@ -811,16 +856,17 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             <input type="range" aria-label="Zoom" min="50" max="1200" step="10" value={zoom} onChange={e => zoomAt(Number(e.target.value))} />
             <button type="button" aria-label="Aumentar zoom" onClick={() => zoomAt(zoom * 1.25)}>+</button>
             <output>{zoom}%</output>
-            <button type="button" onClick={() => zoomAt(100)}>Ver peça inteira</button>
+            <button type="button" onClick={() => setCamera({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })}>Ver peça inteira</button>
+            <button type="button" aria-pressed={panMode} onClick={() => setPanMode(value => !value)}>{panMode ? 'Mão ativa' : 'Mão / mover tela'}</button>
 
 
           </div>
-          <div data-torso={!isSleeve(view) && !ownPhoto} ref={canvasRef} tabIndex={-1} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`} style={{ overflow: 'auto', touchAction: 'pan-x pan-y' }}
-            onPointerMove={moveDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}
+          <div data-torso={!isSleeve(view) && !ownPhoto} ref={canvasRef} tabIndex={-1} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`} style={{ overflow: 'auto', touchAction: panMode ? 'none' : 'pan-x pan-y' }} data-pan={panMode}
+            onPointerDownCapture={startPan} onPointerMove={moveCanvas} onPointerUp={stopCanvas} onPointerCancel={stopCanvas} onLostPointerCapture={stopCanvas}
             onDragOver={event => { event.preventDefault(); setDraggingOver(true) }}
             onDragLeave={() => setDraggingOver(false)}
             onDrop={event => { event.preventDefault(); setDraggingOver(false); addImagesToBatch(Array.from(event.dataTransfer.files)) }}>
-            <div data-zoom-surface="" onDoubleClick={e => { if (e.target instanceof Element && e.target.closest("[data-layer]")) zoomAt("fit") }} style={{ width: zoom + '%', height: zoom + '%', placeSelf: zoom > 100 ? 'start' : 'center', display: 'grid', placeItems: 'center', gridTemplate: '100% / 100%' }}>
+            <div data-zoom-surface="" onDoubleClick={e => { if (e.target instanceof Element && e.target.closest("[data-layer]")) zoomAt("fit") }} style={{ width: viewport.w ? viewport.w * zoom / 100 : '100%', height: viewport.h ? viewport.h * zoom / 100 : '100%', margin: zoom <= 100 ? 'auto' : 0, display: 'grid', placeItems: 'center', gridTemplate: 'minmax(0, 1fr) / minmax(0, 1fr)' }}>
               <GarmentPreview draft={draft} view={view} modeled={modeled} selected={activeId} guides={guides} paper={guides ? paper : undefined} onPointerDown={startDrag} />
             </div>
             {busy && <div className="mockup-loading" role="status">{busy}</div>}

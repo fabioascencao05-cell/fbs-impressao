@@ -148,3 +148,11 @@
 .mockup-zoom .zoom-art {background:#82f2df;color:#0b2633}
 .mockup-zoom button:disabled {opacity:.48}
 .mockup-stage-canvas {overflow-anchor:none}
+
+/* The viewport is fixed; only its independently sized scroll surface zooms. */
+.mockup-stage-canvas { display:block; position:relative; scrollbar-gutter:stable; overscroll-behavior:contain; }
+.mockup-stage-canvas [data-zoom-surface] { flex:none; min-width:0; min-height:0; box-sizing:border-box; }
+.mockup-stage-canvas[data-torso=true] .fbs-garment-preview { width:100%;height:100%; }
+.mockup-stage-canvas[data-pan=true], .mockup-stage-canvas[data-pan=true] * { cursor:grab !important; }
+.mockup-stage-canvas[data-pan=true]:active, .mockup-stage-canvas[data-pan=true]:active * { cursor:grabbing !important; }
+.mockup-zoom button[aria-pressed=true] { background:#82f2df;color:#0b2633; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitToPaper, paperSize, resizePlacement, torsoProjection } from './physicalScene'
+import { cameraPercent, fitToPaper, hemCenter, paperSize, placementArea, resizePlacement, studioPhotoHeightScale, torsoProjection, wornTorsoProjection } from './physicalScene'
 import { newDraft } from './draft'
 import { sizeFor } from './garments'
 import { studioPhotoScene } from './studioPhotos'
@@ -58,5 +58,34 @@ describe('geometria física compartilhada', () => {
         expect(moved).toMatchObject({ y: 6, width: 9, angle: 15 })
       }
     }
+  })
+})
+
+describe('movimento e zoom independentes da escala física', () => {
+  it('usa toda a altura real da peça, inclusive a barra além da guia', () => {
+    const m = { width: 55, height: 76, sleeve: 19, backNeckGap: 2 }
+    const area = placementArea(m, 'back')
+    expect(area.x).toBeCloseTo(-4.4)
+    expect(area.h).toBe(74)
+    expect(hemCenter(area, 10)).toBe(68)
+    expect(hemCenter(area, 10)).toBeGreaterThan(sizeFor(m, 'back').h)
+    expect(placementArea(m, 'back', true).h).toBe(sizeFor(m, 'back').h)
+  })
+  it('calibra a fotografia da peça sem alterar a proporção da estampa', () => {
+    for (const width of [43, 55, 60, 76]) {
+      const m = { width, height: 76, sleeve: 19 }
+      const body = { x: 91, y: 37, w: 264, h: 535 }
+      const neck = 58, factor = studioPhotoHeightScale(m, body, neck)
+      const p = torsoProjection(m, 'back', { ...body, y: body.y * factor, h: body.h * factor }, neck * factor)
+      expect(p.sx).toBe(p.sy)
+      expect(28 * p.sx / body.w).toBeCloseTo(28 / width)
+      expect(p.y + placementArea(m, 'back').h * p.sy).toBeCloseTo((body.y + body.h) * factor)
+      const worn = wornTorsoProjection(m, 'back', body, neck, 572)
+      expect(worn.sy * worn.correction).toBeCloseTo(worn.sx)
+      expect(worn.y + placementArea(m, 'back').h * worn.sy).toBeCloseTo(572)
+    }
+  })
+  it('limita a câmera sem alterar medidas', () => {
+    expect([cameraPercent(10), cameraPercent(127), cameraPercent(1300)]).toEqual([50, 130, 1200])
   })
 })

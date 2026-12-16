@@ -1,12 +1,12 @@
 import { BASIC_PHOTO, basicPhoto } from './basicPhoto'
 import { useEffect, useId, useState } from 'react'
-import { visualWidth, presentationBackground, prepareModelPhoto } from './presentation'
+import { presentationBackground, prepareModelPhoto } from './presentation'
 import { photoProjection, referencePhotoFor, type ReferencePhoto } from './referencePhoto'
 import { sleeveColorAssets, sleeveColors, sleeveToneKey } from './sleeveAssets'
 import type { Draft, Layer } from './draft'
 import { layerBounds } from './artwork'
 import { expandFrame } from './proofLayout'
-import { torsoProjection, wornBody, sleevePhotoPath, frameWithPaper, guideCenter } from './physicalScene'
+import { wornTorsoProjection, wornBody, sleevePhotoPath, frameWithPaper, guideCenter } from './physicalScene'
 import { ArtworkEditor, ArtworkMarkers, ArtworkPaint, type ArtworkControls } from './ArtworkPreview'
 import { GARMENTS, isSleeve, panelFor, PHOTO_HEIGHT, PHOTO_URL, PHOTO_WIDTH, sizeFor, sleeveMeasurements, VIEWS, type Rect, type View } from './garments'
 import { studioProduct, photoPaths, projectionTransform, STUDIO_HEIGHT, STUDIO_WIDTH, studioPhotoScene, type PhotoAssets, type PhotoDetail, type PrintProjection } from './studioPhotos'
@@ -151,7 +151,7 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
   const id = useId().replace(/[^\w-]/g, '')
   const { garment, layers } = draft
   const colors = draft.colors[garment]
-  const { panel, image, frame: photoFrame, active, face } = studioPhotoScene(draft, view, detail, aspect, visualWidth(garment, studioProduct(draft) === 'polo'))
+  const { panel, image, frame: photoFrame, active, face } = studioPhotoScene(draft, view, detail, aspect)
   const frame = frameWithPaper(photoFrame, controls.paper, controls.guides, guideCenter(draft.sizes[garment], view), (x, y) => studioPoint(active, draft, x, y))
   const paths = photoPaths(draft, view)
   const photo = assets?.[paths.photo] ?? paths.photo
@@ -251,7 +251,8 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
   ] as const
   const sleeve = sleeves.find(part => part.view === view)
   const body = basic ? { x: front ? 86 : 83, y: 50, w: 249, h: 510 } : wornBody(garment, front)
-  const torso = torsoProjection(profile, face, body, basic ? (front ? 117 : 76) : front ? (garment === 'baby' ? 130 : garment === 'polo' ? 88 : 109) : (garment === 'baby' ? 76 : 62), visualWidth(draft.garment, studioProduct(draft) === 'polo'))
+  const neckY = basic ? (front ? 117 : 76) : front ? (garment === 'baby' ? 130 : garment === 'polo' ? 88 : 109) : (garment === 'baby' ? 76 : 62)
+  const torso = wornTorsoProjection(profile, face, body, neckY, basic ? 542 : garment === 'baby' ? 457 : 505)
   const p = sleeve ? { ...project(sleeve.box, view), sx: project(sleeve.box, view).scale, sy: project(sleeve.box, view).scale } : torso
   const sleeveTransform = (part: typeof sleeves[number]) => {
     const box = part.box
@@ -320,9 +321,9 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
     {backgroundError && <text x="12" y="45" fontSize="10" fill="#b42318">Fundo do modelo indisponível. Reabra esta vista.</text>}
     <g clipPath={`url(#${id}-torso)`}>
       <clipPath id={`${id}-torso`}><path d={basic ? 'M84 101H334V521L342 543Q210 583 75 543L84 521Z' : panel.body} /></clipPath>
-      <ArtworkPaint layers={layers.filter(layer => layer.view === face)} transform={torsoTransform} inkFilter={inkFilter} />
+      <ArtworkPaint layers={layers.filter(layer => layer.view === face)} transform={torsoTransform} yCorrection={torso.correction} inkFilter={inkFilter} />
     </g>
-    <ArtworkEditor {...controls} layerItems={layerItems} view={view} draft={draft} transform={transform} />
+    <ArtworkEditor {...controls} layerItems={layerItems} view={view} draft={draft} transform={transform} yCorrection={sleeve ? 1 : torso.correction} />
     {numbered && <ArtworkMarkers layers={layerItems} frame={frame} project={(x, y) => ({ x: p.x + x * p.sx, y: p.y + y * p.sy })} />}
   </SvgFrame>
 }

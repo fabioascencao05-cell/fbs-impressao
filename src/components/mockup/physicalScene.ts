@@ -62,3 +62,37 @@ export function wornBody(garment: Garment, front: boolean): Rect {
 }
 
 export const sleevePhotoPath = (draft: Draft) => `/mockup/lateral/${draft.garment === 'polo' ? 'polo' : 'malha'}.webp`
+
+
+// Coordinates remain relative to the inset guide. The actual garment is wider
+// and extends below it; own calibrated photographs and sleeves retain their area.
+export function placementArea(measures: Measurements, view: View, calibrated = false) {
+  const guide = sizeFor(measures, view)
+  if (calibrated || view === 'left' || view === 'right') return { x: 0, y: 0, ...guide }
+  const gap = (view === 'front' ? measures.frontNeckGap : measures.backNeckGap) ?? 2
+  return { x: (guide.w - measures.width) / 2, y: 0, w: measures.width, h: Math.max(.1, measures.height - gap) }
+}
+
+export function hemCenter(area: Rect, artworkHeight: number, inset = 1) {
+  return Math.max(area.y + area.h / 2, area.y + area.h - artworkHeight / 2 - inset)
+}
+
+export function cameraPercent(value: number) {
+  return Math.max(50, Math.min(1200, Math.round(value / 10) * 10))
+}
+
+// Correct the garment-only photo's aspect against its chosen width and length.
+// The stamp always uses a single uniform pixels-per-cm scale.
+export function studioPhotoHeightScale(measures: Measurements, body: Rect, neckY: number) {
+  return (body.w / measures.width) * measures.height / Math.max(1, body.y + body.h - neckY)
+}
+
+// A worn photo is illustrative; map the physical placement to its landmarks
+// without stretching the person or distorting the artwork.
+export function wornTorsoProjection(measures: Measurements, view: View, body: Rect, neckY: number, hemY: number) {
+  const p = torsoProjection(measures, view, body, neckY)
+  const gap = (view === 'front' ? measures.frontNeckGap : measures.backNeckGap) ?? 2
+  const sy = Math.max(1, hemY - neckY) / measures.height
+  const y = neckY + gap * sy
+  return { ...p, y, sy, correction: p.sx / sy, transform: `translate(${p.x} ${y}) scale(${p.sx} ${sy})` }
+}

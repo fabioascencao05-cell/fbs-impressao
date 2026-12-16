@@ -17,27 +17,27 @@ const Artwork = memo(function Artwork({ layer }: { layer: Layer }) {
   return <image href={href} x={-layer.width / 2} y={-layer.width * layer.ratio / 2} width={layer.width} height={layer.width * layer.ratio} preserveAspectRatio="none" />
 })
 
-function layerTransform(layer: Layer) {
-  return `translate(${layer.x} ${layer.y}) rotate(${layer.angle})`
+function layerTransform(layer: Layer, yCorrection = 1) {
+  return `translate(${layer.x} ${layer.y}) scale(1 ${yCorrection}) rotate(${layer.angle})`
 }
 
-export function ArtworkPaint({ layers, transform, inkFilter }: { layers: Layer[]; transform: string; inkFilter?: string }) {
+export function ArtworkPaint({ layers, transform, inkFilter, yCorrection = 1 }: { layers: Layer[]; transform: string; inkFilter?: string; yCorrection?: number }) {
   if (!layers.length) return null
   return <g filter={inkFilter} pointerEvents="none">
     <g transform={transform}>
-      {layers.map(layer => <g key={layer.id} transform={layerTransform(layer)}><Artwork layer={layer} /></g>)}
+      {layers.map(layer => <g key={layer.id} transform={layerTransform(layer, yCorrection)}><Artwork layer={layer} /></g>)}
     </g>
   </g>
 }
 
-export function ArtworkEditor({ layerItems, view, draft, transform, selected, guides, paper, onPointerDown }: ArtworkControls & {
-  layerItems: Layer[]; view: View; draft: Draft; transform: string
+export function ArtworkEditor({ layerItems, view, draft, transform, selected, guides, paper, onPointerDown, yCorrection = 1 }: ArtworkControls & {
+  layerItems: Layer[]; view: View; draft: Draft; transform: string; yCorrection?: number
 }) {
   const size = sizeFor(draft.sizes[draft.garment], view)
   const sheet = paper ? paperSize(paper) : undefined
   const sheetX = size.w / 2 - (sheet?.w ?? 0) / 2
   const sheetY = size.h / 2 - (sheet?.h ?? 0) / 2
-  return <g transform={transform} data-print-area={view}>
+  return <g transform={transform} data-print-area={view} data-art-y-scale={yCorrection}>
     {guides && sheet && paper && <g data-paper={paper.format} data-width-cm={sheet.w} data-height-cm={sheet.h} pointerEvents="none">
       <rect x={sheetX} y={sheetY} width={sheet.w} height={sheet.h} fill="#fff" fillOpacity=".12" stroke="#0784bc" strokeWidth=".16" strokeDasharray=".7 .35" />
     </g>}
@@ -51,7 +51,7 @@ export function ArtworkEditor({ layerItems, view, draft, transform, selected, gu
       const height = layer.width * layer.ratio
       const active = selected === layer.id
       const handle = Math.min(1.05, size.w / 18)
-      return <g key={layer.id} transform={layerTransform(layer)}>
+      return <g key={layer.id} transform={layerTransform(layer, yCorrection)}>
         <rect data-layer={layer.id} x={-layer.width / 2} y={-height / 2} width={layer.width} height={height}
           fill="transparent" stroke={active ? '#ce830c' : 'none'} strokeWidth=".22"
           className="cursor-move" onPointerDown={event => onPointerDown(event, layer)} />
