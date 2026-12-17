@@ -759,7 +759,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   return (
     <main ref={workspaceRef} className="mockup-workspace">
       <div className="mockup-heading">
-        <div><h1>Mockup de Camiseta</h1><p>{!loaded ? 'Carregando rascunho…' : storageFailed ? 'Rascunho indisponível neste navegador' : 'Rascunho neste navegador'}</p></div>
+        <div><h1>Mockup de Camiseta <span className="mockup-release">Editor de artes · v17.2</span></h1><p>{!loaded ? 'Carregando rascunho…' : storageFailed ? 'Rascunho indisponível neste navegador' : 'Rascunho neste navegador'}</p></div>
         <div className="mockup-heading-actions">
           {!!batch.length && <small>Indique os locais e adicione as artes à peça antes de enviar.</small>}
           {pendingText && <small>Atualize o texto para enviar.</small>}
@@ -961,6 +961,15 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             {VIEW_KEYS.map(face => <button type="button" key={face} aria-pressed={face === view} onClick={() => changeView(face)}>
               {VIEWS[face]} {draft.layers.some(layer => layer.view === face) && <span aria-label="com arte">•</span>}
             </button>)}
+          </div>
+          <div className="mockup-art-access" role="group" aria-label="Editor e exportação individual">
+            <label><span>Arte para editar</span><select aria-label="Escolher arte para editar" value={selected?.id ?? ''} disabled={pendingText} onChange={event=>{
+              const layer=draft.layers.find(l=>l.id===event.target.value && !lockedIds.includes(l.id) && !hiddenIds.includes(l.id));
+              if(layer){setView(layer.view);applySelection(layer);setPanMode(false)}else clearTextSelection()
+            }}><option value="">Selecione uma arte</option>{draft.layers.filter(l=>!lockedIds.includes(l.id)&&!hiddenIds.includes(l.id)).map(l=><option key={l.id} value={l.id}>{VIEWS[l.view]} · {l.name}</option>)}</select></label>
+            <button type="button" className="mockup-art-primary" disabled={!selected || pendingText} onClick={()=>setArtEditor(true)}><PenTool size={17}/> EDITAR / BAIXAR ARTE</button>
+            <button type="button" aria-label="Abrir biblioteca de fontes" onClick={()=>setLeftPanel('art')}><Type size={17}/> Fontes</button>
+            {!selected && <small>Escolha uma arte acima ou clique nela na camiseta. Importe uma se ainda não houver.</small>}
           </div>
           <div className="mockup-zoom" role="group" aria-label="Zoom do mockup">
             <button type="button" className="zoom-art" disabled={!selected || zoomLocked} onClick={() => zoomAt('fit')}>Ampliar arte</button>

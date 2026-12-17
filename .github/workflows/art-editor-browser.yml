@@ -1,7 +1,7 @@
 name: Teste editor individual e fontes
 on:
   push:
-    branches: ['fix/mockup-art-editor-fonts-20261217']
+    branches: ['fix/editor-visible-20261217']
 permissions:
   contents: read
 jobs:

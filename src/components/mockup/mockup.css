@@ -227,3 +227,12 @@
 .fbs-art-body aside button:disabled{opacity:.45}.fbs-art-body aside small,.fbs-art-body aside p{color:hsl(var(--muted-foreground))}
 .fbs-art-colors{display:flex;flex-wrap:wrap;gap:6px}.fbs-art-colors label{display:flex;align-items:center;gap:3px}.fbs-art-colors input{width:28px;height:28px}
 @media(max-width:700px){.fbs-art-body{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,170px)}.fbs-art-body aside{border-left:0;border-top:1px solid hsl(var(--border))}}
+
+.mockup-release{display:inline-block;vertical-align:middle;font-size:10px;letter-spacing:.01em;font-weight:650;color:#0b534c;background:#c5f0e6;border-radius:5px;padding:4px 7px;margin-left:5px}
+.mockup-art-access{display:flex;align-items:end;flex-wrap:wrap;gap:7px;background:#162a3b;color:#f5f8fa;padding:8px 10px;border-top:1px solid #39556b}
+.mockup-art-access label{display:grid;gap:3px;flex:1;min-width:125px;max-width:360px;font-size:11px}
+.mockup-art-access select{width:100%;min-width:0;background:#253b50;color:white;border:1px solid #58738a;border-radius:5px;padding:6px;font-size:12px;min-height:33px}
+.mockup-art-access button{display:flex;align-items:center;gap:5px;padding:6px 9px;border:1px solid #58738a;border-radius:5px;min-height:33px;font-weight:650;font-size:11px}
+.mockup-art-access .mockup-art-primary{background:#82f2df;color:#0b2633;border-color:#82f2df}
+.mockup-art-access button:disabled{opacity:.48}
+.mockup-art-access small{flex-basis:100%;font-size:10px;color:#b9c9d7}

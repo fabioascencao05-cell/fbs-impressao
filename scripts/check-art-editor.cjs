@@ -8,7 +8,7 @@ const source=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4
 await page.getByLabel('Arquivo de arte').setInputFiles({name:'vetor-qa.svg',mimeType:'image/svg+xml',buffer:source});
 await page.getByLabel('Local de vetor-qa.svg').selectOption('front');await btn('Adicionar artes à peça').click();await btn('vetor-qa.svg').click();const before=await values();
 const zoom=await page.getByRole('slider',{name:'Zoom',exact:true}).inputValue();
-await btn('Editar arte individual').click();let d=page.getByRole('dialog',{name:'Editor individual de arte'});await d.waitFor();
+assert.ok(await page.getByText('Editor de artes · v17.2',{exact:true}).isVisible());await page.getByLabel('Escolher arte para editar').selectOption({label:'Frente · vetor-qa.svg'});await btn('EDITAR / BAIXAR ARTE').click();let d=page.getByRole('dialog',{name:'Editor individual de arte'});await d.waitFor();
 await d.getByRole('button',{name:'Aumentar zoom da arte'}).click();assert.ok(+await d.getByLabel('Zoom individual').inputValue()>100);await d.getByRole('button',{name:'Travar zoom',exact:true}).click();assert.ok(await d.getByLabel('Zoom individual').isDisabled());
 await d.getByRole('button',{name:'Cancelar zoom',exact:true}).click();assert.equal(await d.getByLabel('Zoom individual').inputValue(),'100');
 await d.getByLabel('Substituir cor #ff0000',{exact:true}).fill('#00ff00');
@@ -18,7 +18,7 @@ let dl=page.waitForEvent('download');await d.getByRole('button',{name:'Arquivo o
 dl=page.waitForEvent('download');await d.getByRole('button',{name:'SVG · escala real (cm)',exact:true}).click();file=await dl;svg=fs.readFileSync(await file.path(),'utf8');assert.ok(svg.includes('#00ff00')&&svg.includes('#0000ff')&&svg.includes('mm"'));
 dl=page.waitForEvent('download');await d.getByRole('button',{name:'PNG transparente · escala real',exact:true}).click();file=await dl;const png=fs.readFileSync(await file.path());assert.equal(png.readUInt32BE(16),Math.ceil(Number(before[0].replace(',','.'))*600/2.54));assert.equal(png.readUInt32BE(20),Math.ceil(Number(before[1].replace(',','.'))*600/2.54));
 await d.getByRole('button',{name:'Aplicar na arte',exact:true}).click();await d.waitFor({state:'hidden'});assert.deepEqual(await values(),before);assert.equal(await page.getByRole('slider',{name:'Zoom',exact:true}).inputValue(),zoom);console.log('PASS câmera independente, troca de cor vetorial, original byte a byte, SVG e PNG selecionados 1:1');
-if(await page.locator('.mockup-grid').getAttribute('data-left')!=='art')await btn('Importar artes e texto').click();
+await page.getByRole('button',{name:'Abrir biblioteca de fontes',exact:true}).click();assert.equal(await page.locator('.mockup-grid').getAttribute('data-left'),'art');
 const fontPath='node_modules/@fontsource/inter/files/inter-latin-400-normal.woff';assert.ok(fs.existsSync(fontPath));await page.getByLabel('Arquivos de fontes').setInputFiles(fontPath);
 await page.locator('select[aria-label="Fonte"] option[value^="local:"]').waitFor({state:'attached'});
 const opt=await page.locator('select[aria-label="Fonte"] option[value^="local:"]').first().getAttribute('value');await page.getByLabel('Fonte',{exact:true}).selectOption(opt);
