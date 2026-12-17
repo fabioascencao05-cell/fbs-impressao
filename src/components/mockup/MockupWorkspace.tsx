@@ -1009,7 +1009,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             </div>
             {busy && <div className="mockup-loading" role="status">{busy}</div>}
           </div>
-          {compareViews && !expanded && <div className="mockup-compare">{(['front', 'back'] as const).map(face => <button key={face} type="button" aria-pressed={view === face} onClick={() => changeView(face)}><span>{VIEWS[face]} {draft.layers.some(l=>l.view===face) ? "· com arte" : ""}</span><GarmentPreview draft={previewDraft} view={face} modeled={modeled} /></button>)}</div>}
+          {compareViews && !expanded && <div className="mockup-compare">{VIEW_KEYS.filter(face=>!isSleeve(face)||draft.layers.some(l=>l.view===face)).map(face => <button key={face} type="button" aria-pressed={view === face} onClick={() => changeView(face)}><span>{VIEWS[face]} {draft.layers.some(l=>l.view===face) ? "· com arte" : ""}</span><GarmentPreview draft={previewDraft} view={face} modeled={modeled} /></button>)}</div>}
           {modeled && fitted && <PhotoCalibrationPanel key={`${view}:${measurements.width}:${measurements.height}`} draft={draft} view={view}
             onSave={photo => commit({ ...draft, referencePhotos: { ...draft.referencePhotos, [view]: photo } })} />}
           <div className="mockup-paper-controls" aria-label="Fundo da apresentação">
