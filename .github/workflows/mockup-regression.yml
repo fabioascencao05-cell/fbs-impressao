@@ -1,7 +1,7 @@
 name: Mockup regression
 on:
   push:
-    branches: ['fix/mockup-camera-physical-20261216', 'fix/mockup-distribution-polygon-20261216']
+    branches: ['fix/mockup-camera-physical-20261216', 'fix/mockup-distribution-polygon-20261216', 'fix/mockup-compact-tools-20261217']
   pull_request:
     branches: [main]
 permissions:

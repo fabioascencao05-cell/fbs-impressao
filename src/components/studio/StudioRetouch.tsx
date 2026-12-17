@@ -7,10 +7,10 @@ import './retouch.css'
 
 const tools = [
   ['box', Crop, 'Cortar'], ['circle', Circle, 'Círculo'], ['polygon', PenTool, 'Recorte livre'],
-  ['erase', Eraser, 'Borracha'], ['recover', Paintbrush, 'Recuperar original'],
+  ['erase', Eraser, 'Borracha'], ['paint', Paintbrush, 'Pintar'], ['recover', Undo2, 'Recuperar original'],
 ] as const
 export type Tool = typeof tools[number][0]
-type Stroke = { recover: boolean; diameter: number; points: Point[] }
+type Stroke = { recover: boolean; color?: string; diameter: number; points: Point[] }
 type Gesture = { id: number; start: Point; move?: Area; stroke?: Stroke; old?: Area }
 
 function paint(target: HTMLCanvasElement, source: HTMLImageElement | undefined, line: Stroke, from: Point, to: Point) {
@@ -26,6 +26,10 @@ function paint(target: HTMLCanvasElement, source: HTMLImageElement | undefined, 
     ctx.clip()
     ctx.clearRect(0, 0, target.width, target.height)
     ctx.drawImage(source, 0, 0, target.width, target.height)
+  } else if (line.color) {
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.fillStyle = line.color
+    ctx.fill()
   } else {
     ctx.globalCompositeOperation = 'destination-out'
     ctx.fill()
@@ -48,6 +52,8 @@ export default function StudioRetouch({ original, current, recoverable, onSave, 
   const [mode, setMode] = useState(initial)
   const [diameter, setDiameter] = useState(48)
   const [zoom, setZoom] = useState(100)
+  const [zoomLocked, setZoomLocked] = useState(false)
+  const [paintColor, setPaintColor] = useState('#202025')
   const [area, setArea] = useState<Area>()
   const [polygon, setPolygon] = useState<Point[]>([])
   const [closed, setClosed] = useState(false)
@@ -56,7 +62,7 @@ export default function StudioRetouch({ original, current, recoverable, onSave, 
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const brush = mode === 'erase' || mode === 'recover'
+  const brush = mode === 'erase' || mode === 'recover' || mode === 'paint'
 
   useEffect(() => {
     let live = true
@@ -105,7 +111,7 @@ export default function StudioRetouch({ original, current, recoverable, onSave, 
       e.currentTarget.setPointerCapture(e.pointerId)
       const g: Gesture = { id: e.pointerId, start: p, old: area }
       const corner = (e.target as HTMLElement).dataset.corner
-      if (brush) g.stroke = { recover: mode === 'recover', diameter, points: [] }
+      if (brush) g.stroke = { recover: mode === 'recover', color: mode === 'paint' ? paintColor : undefined, diameter, points: [] }
       else if (area && corner) {
         g.start = { x: area.x + (corner.includes('l') ? area.w : 0), y: area.y + (corner.includes('t') ? area.h : 0) }
       } else if (area && (e.target as HTMLElement).dataset.move) g.move = area
@@ -157,6 +163,7 @@ export default function StudioRetouch({ original, current, recoverable, onSave, 
   const maxBrush = Math.max(100, Math.min(2000, Math.max(size.w, size.h)))
   return <dialog ref={modal} className="retouch" aria-label="Tratar imagem" onCancel={e => { e.preventDefault(); if (!saving) onCancel() }}
     onKeyDown={e => {
+      e.stopPropagation()
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !saving && !gesture.current) {
         e.preventDefault()
         if (free) { if (!e.shiftKey) { if (closed) setClosed(false); else setPolygon(points => points.slice(0, -1)) } }
@@ -183,7 +190,7 @@ export default function StudioRetouch({ original, current, recoverable, onSave, 
         <button disabled={closed || !polygonBounds(polygon) || saving} onClick={() => setClosed(true)}>Fechar contorno</button>
         <button disabled={!polygon.length || saving} onClick={() => {setPolygon([]);setClosed(false)}}>Limpar contorno</button>
         <span>{polygon.length} pontos</span></> : brush ? <label>Diâmetro
-        <input type="range" aria-label="Diâmetro da borracha" min={1} max={maxBrush} value={diameter} onChange={e => setDiameter(+e.target.value)} />
+        <input type="range" aria-label="Diâmetro do pincel ou borracha" min={1} max={maxBrush} value={diameter} onChange={e => setDiameter(+e.target.value)} />
         <input aria-label="Diâmetro em pixels" type="number" min={1} max={maxBrush} value={diameter} onChange={e => setDiameter(clamp(+e.target.value, 1, maxBrush))} /> px
         {printWidth > 0 && size.w > 0 && <span>≈ {(10 * printWidth * diameter / (area?.w ?? size.w)).toFixed(2)} mm na largura informada</span>}
       </label> : area ? <>
@@ -193,6 +200,7 @@ export default function StudioRetouch({ original, current, recoverable, onSave, 
             onChange={e => setArea(fit({ ...area, [key]: +e.target.value }, size.w, size.h))} /> px
         </label>)}
       </> : <span>Arraste na imagem para selecionar. Ajuste pelos cantos ou mova pelo centro.</span>}
+      {mode === 'paint' && <label>Cor do pincel <input type="color" aria-label="Cor do pincel" value={paintColor} onChange={e=>setPaintColor(e.target.value)} /></label>}
       {area && <button onClick={() => setArea(undefined)}>Limpar seleção</button>}
     </div>
     <div className="rt-stage">
@@ -212,7 +220,8 @@ export default function StudioRetouch({ original, current, recoverable, onSave, 
       </div>
     </div>
     <div className="rt-bar">
-      <label>Zoom <input type="range" min={50} max={800} step={25} value={zoom} onChange={e => setZoom(+e.target.value)} /> {zoom}%</label>
+      <label>Zoom <input type="range" aria-label="Zoom do retoque" min={50} max={800} step={25} value={zoom} disabled={zoomLocked} onChange={e => setZoom(+e.target.value)} /> {zoom}%</label>
+      <button type="button" onClick={()=>setZoom(100)}>Cancelar zoom</button><button type="button" aria-pressed={zoomLocked} onClick={()=>setZoomLocked(v=>!v)}>{zoomLocked?'Destravar zoom':'Travar zoom'}</button>
       <span>{error || (size.w ? (area?.w ?? size.w) + ' × ' + (area?.h ?? size.h) + ' px' : 'Carregando…')}</span>
       <Button variant="outline" className="ml-auto" disabled={saving} onClick={onCancel}>Cancelar</Button>
       <Button disabled={saving || !size.w || (free ? !polygonArea : !area && !step)} onClick={() => void save()}>{saving ? 'Aplicando…' : area || free ? 'Aplicar corte' : 'Aplicar retoque'}</Button>

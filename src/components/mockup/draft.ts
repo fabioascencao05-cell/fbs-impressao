@@ -17,6 +17,8 @@ export interface Layer {
   angle: number
   ratio: number
   artwork: string
+  shape?: 'circle' | 'square' | 'rectangle'
+  shapeColor?: string
   pixels?: number
   rasterInSvg?: boolean
   originalArtwork?: string

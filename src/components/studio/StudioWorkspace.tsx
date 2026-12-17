@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Crop, Circle, Eraser, Upload,
+  Crop, Circle, Eraser, Upload, Paintbrush,
   Scissors,
   Sparkles,
   PenTool,
@@ -838,7 +838,7 @@ export default function StudioWorkspace() {
               <div className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm fbs-edit-tools">
                 <h3 className="mb-2 font-semibold text-sm">Tratar imagem</h3>
                 <div className="grid grid-cols-3 gap-1.5">
-                  {([['box', Crop, 'Cortar'], ['circle', Circle, 'Círculo'], ['polygon', PenTool, 'Recorte livre'], ['erase', Eraser, 'Borracha']] as const).map(([tool, Icon, label]) =>
+                  {([['box', Crop, 'Cortar'], ['circle', Circle, 'Círculo'], ['polygon', PenTool, 'Recorte livre'], ['erase', Eraser, 'Borracha'], ['paint', Paintbrush, 'Pintar']] as const).map(([tool, Icon, label]) =>
                     <button type="button" key={tool} disabled={!!adjustmentDisabled || !!selected.svg || !!selected.halftoneSvg}
                       onClick={() => setRetouch(tool)}><Icon size={19}/>{label}</button>)}
                 </div>

@@ -2,12 +2,12 @@ import { approvalViews } from './proofLayout'
 import { memo, useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowDownToLine, ArrowRight, Copy, ImagePlus, Redo2, Shirt, Trash2, Type, Undo2, UserRound } from 'lucide-react'
+import { ArrowDownToLine, ArrowRight, Copy, ImagePlus, Redo2, Shirt, Trash2, Type, Undo2, UserRound, Palette, Layers, PanelRightClose, PanelRightOpen, Circle, Square, RectangleHorizontal, Crop, PenTool, Eraser, Paintbrush, Lock, Unlock, MousePointer2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
-import { artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText } from './artwork'
+import { artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText, rasterForRetouch, shapeArtwork } from './artwork'
 import { cameraPercent, distributeLayers, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement } from './physicalScene'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, sleeveMeasurements, VIEW_KEYS, VIEWS, type Garment, type Measurements, type SleeveMeasurements, type View } from './garments'
@@ -18,6 +18,7 @@ import { DEFAULT_BACKGROUND, presentationBackground } from './presentation'
 import { PhotoCalibrationPanel } from './PhotoCalibrationPanel'
 import { referencePhotoFor } from './referencePhoto'
 import { studioProduct } from './studioPhotos'
+import StudioRetouch, { type Tool } from '../studio/StudioRetouch'
 import './mockup.css'
 
 const COLOR_LABELS = { all: 'Peça inteira', body: 'Corpo', collar: 'Gola', left: 'Manga esquerda', right: 'Manga direita', trim: 'Frisos', cuffs: 'Punhos', buttons: 'Botões' } as const
@@ -138,6 +139,13 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   const [rulers, setRulers] = useState(false)
   const [snap, setSnap] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [leftPanel, setLeftPanel] = useState<'piece'|'colors'|'art'|null>(null)
+  const [rightPanel, setRightPanel] = useState<'edit'|'export'|null>('edit')
+  const [shapeColor, setShapeColor] = useState('#202025')
+  const [retouch, setRetouch] = useState<{ layer: Layer; blob: Blob; width: number; tool: Tool }>()
+  const [zoomLocked, setZoomLocked] = useState(false)
+  const zoomLockRef = useRef(false)
+  zoomLockRef.current = zoomLocked
   const [compareViews, setCompareViews] = useState(false)
   const [hiddenIds, setHiddenIds] = useState<string[]>([])
   const [lockedIds, setLockedIds] = useState<string[]>([])
@@ -191,13 +199,13 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     return () => observer.disconnect()
   }, [loaded])
   useLayoutEffect(() => {
-    setCamera({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })
+    if (!zoomLockRef.current) setCamera({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })
   }, [view, modeled, draft.garment, female])
 
   const zoomAt = useCallback((percent: number | 'fit', point?: { x: number; y: number }) => {
     const el = canvasRef.current
     const surface = el?.querySelector<HTMLElement>('[data-zoom-surface]')
-    if (!el || !surface || drag.current) return
+    if (!el || !surface || drag.current || zoomLockRef.current) return
     const frame = el.getBoundingClientRect()
     const content = surface.getBoundingClientRect()
     if (!content.width || !content.height) return
@@ -228,6 +236,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     const el = canvasRef.current
     if (!el) return
     function wheel(e: WheelEvent) {
+      if (zoomLockRef.current) { if (e.ctrlKey || e.metaKey) e.preventDefault(); return }
       if (!e.deltaY || (e.shiftKey && !(e.ctrlKey || e.metaKey))) return
       e.preventDefault()
       zoomAt(zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), { x: e.clientX, y: e.clientY })
@@ -412,6 +421,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     textHistory.current = false
     setTextError('')
     setActiveId(layer.id)
+    setRightPanel('edit')
     setTextValue(layer.text?.value ?? '')
     setFont(layer.text?.font ?? 'archivo')
     setInk(layer.text?.color ?? DEFAULT_INK)
@@ -419,7 +429,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     setLineSpacing(layer.text?.lineSpacing ?? 1.2)
   }
 
-  function addLayer(art: Pick<Layer, 'name' | 'artwork' | 'ratio' | 'pixels' | 'text' | 'rasterInSvg'>, width: number) {
+  function addLayer(art: Pick<Layer, 'name' | 'artwork' | 'ratio' | 'pixels' | 'text' | 'rasterInSvg' | 'shape' | 'shapeColor'>, width: number) {
     const layer: Layer = {
       ...art, id: crypto.randomUUID(), view, x: dimensions.w / 2, y: dimensions.h / 3, angle: 0,
       width: Math.min(width, dimensions.w * .85, dimensions.h * .52 / art.ratio),
@@ -432,6 +442,32 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   function patchLayer(patch: Partial<Layer>) {
     if (!selected || lockedIds.includes(selected.id)) return
     commit({ ...draft, layers: draft.layers.map(layer => layer.id === selected.id ? { ...layer, ...patch } : layer) })
+  }
+
+  function insertShape(shape: NonNullable<Layer['shape']>) {
+    if (pendingText || busy || !loaded) return
+    addLayer(shapeArtwork(shape, shapeColor), 8)
+  }
+
+  function openRetouch(tool: Tool) {
+    if (!selected || pendingText || busy) return
+    const layer = selected
+    if (layer.pixels === undefined && !window.confirm('Esta arte é SVG ou texto vetorial. Editar pixels cria uma versão raster (alvo 600 PPI). O original pode ser recuperado com Desfazer. Continuar?')) return
+    void action('Abrindo editor de imagem…', async () => {
+      const source = await rasterForRetouch(layer)
+      setRetouch({layer, ...source, tool})
+    })
+  }
+
+  async function saveRetouch(blob: Blob) {
+    if (!retouch) return
+    const art = await importArtwork(new File([blob], retouch.layer.name.replace(/\.[^.]+$/, '') + '-editada.png', {type:'image/png'}))
+    const width = retouch.layer.width * (art.pixels ?? retouch.width) / retouch.width
+    if (!(width > 0)) throw new Error('Recorte sem área visível.')
+    const changed: Layer = {...retouch.layer, ...art, name:retouch.layer.name, width, text:undefined, shape:undefined, shapeColor:undefined, originalArtwork:undefined, originalPixels:undefined, trimAlpha:undefined}
+    commit({...draft,layers:draft.layers.map(l=>l.id===changed.id?changed:l)})
+    applySelection(changed)
+    setRetouch(undefined)
   }
 
   async function action(label: string, run: () => Promise<void>) {
@@ -452,6 +488,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
         try { accepted.push({ art: await importArtwork(file), face: '' }) }
         catch (error) { rejected.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`) }
       }
+      if (accepted.length) setLeftPanel('art')
       setBatch(previous => [...previous, ...accepted])
       setImportErrors(rejected)
     })
@@ -546,7 +583,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select'))) return
-      if (busy || event.defaultPrevented || event.isComposing || drag.current || pan.current) return
+      if (busy || retouch || event.defaultPrevented || event.isComposing || drag.current || pan.current) return
       if (event.key === 'Escape') { setExpanded(false); setPanMode(false); return }
       const modifier = event.ctrlKey || event.metaKey
       if (modifier && event.key.toLowerCase() === 'd' && selected && !pendingText && !event.repeat) {
@@ -576,7 +613,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [busy, undo, selected, removeLayer, draft, pendingText, dimensions, measurements, view, ownPhoto, lockedIds])
+  }, [busy, retouch, undo, selected, removeLayer, draft, pendingText, dimensions, measurements, view, ownPhoto, lockedIds])
 
   function startDrag(event: PointerEvent<SVGElement>, layer: Layer, scale = false) {
     if (lockedIds.includes(layer.id) || hiddenIds.includes(layer.id) || drag.current || pan.current || panMode || !event.isPrimary || event.button !== 0 || busy || (pendingText && layer.id !== activeId)) return
@@ -738,8 +775,27 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           </button>)}</div>
         <small>{batch.length ? 'Adicione ou remova as artes pendentes.' : pendingText || (!selected?.text && textValue.trim()) ? 'Insira ou limpe o texto pendente.' : 'Reduzir a quantidade só oculta abas. Cada pedido é salvo e exportado separadamente.'}</small>
       </fieldset>
-      <fieldset disabled={disabled} className="mockup-grid">
-        <aside className="mockup-controls">
+      <fieldset disabled={disabled} className="mockup-grid mockup-docked" data-left={leftPanel ?? 'closed'} data-right={rightPanel ?? 'closed'}>
+        <aside className="mockup-controls mockup-left">
+          <nav className="mockup-tool-rail" aria-label="Ferramentas de desenho">
+            <button type="button" title="Seleção" aria-label="Selecionar arte" onClick={()=>{setPanMode(false);setLeftPanel(null)}}><MousePointer2 size={19}/></button>
+            <button type="button" title="Peça e medidas" aria-label="Peça e medidas" aria-pressed={leftPanel==='piece'} onClick={()=>setLeftPanel(p=>p==='piece'?null:'piece')}><Shirt size={19}/></button>
+            <button type="button" title="Cores da peça" aria-label="Cores da peça" aria-pressed={leftPanel==='colors'} onClick={()=>setLeftPanel(p=>p==='colors'?null:'colors')}><Palette size={19}/></button>
+            <button type="button" title="Importar artes e texto" aria-label="Importar artes e texto" aria-pressed={leftPanel==='art'} onClick={()=>setLeftPanel(p=>p==='art'?null:'art')}><ImagePlus size={19}/></button>
+            <div className="mockup-rail-divider"/>
+            <button type="button" title="Cortar retangular" aria-label="Cortar retangular" disabled={!selected || pendingText} onClick={()=>openRetouch('box')}><Crop size={19}/></button>
+            <button type="button" title="Recorte circular" aria-label="Recorte circular" disabled={!selected || pendingText} onClick={()=>openRetouch('circle')}><Circle size={19}/></button>
+            <button type="button" title="Recorte livre" aria-label="Recorte livre" disabled={!selected || pendingText} onClick={()=>openRetouch('polygon')}><PenTool size={19}/></button>
+            <button type="button" title="Borracha" aria-label="Borracha" disabled={!selected || pendingText} onClick={()=>openRetouch('erase')}><Eraser size={19}/></button>
+            <button type="button" title="Pintar imagem" aria-label="Pintar imagem" disabled={!selected || pendingText} onClick={()=>openRetouch('paint')}><Paintbrush size={19}/></button>
+            <div className="mockup-rail-divider"/>
+            <button type="button" title="Criar círculo" aria-label="Criar círculo" disabled={pendingText} onClick={()=>insertShape('circle')}><Circle size={19} fill="currentColor"/></button>
+            <button type="button" title="Criar quadrado" aria-label="Criar quadrado" disabled={pendingText} onClick={()=>insertShape('square')}><Square size={19} fill="currentColor"/></button>
+            <button type="button" title="Criar retângulo" aria-label="Criar retângulo" disabled={pendingText} onClick={()=>insertShape('rectangle')}><RectangleHorizontal size={19} fill="currentColor"/></button>
+            <input type="color" title="Cor das formas" aria-label="Cor das formas" value={shapeColor} onChange={e=>setShapeColor(e.target.value)}/>
+          </nav>
+          <div className="mockup-left-panel" data-panel={leftPanel ?? 'closed'}>
+          <div data-section="piece">
           <Card title="Peça">
             <label className="mockup-field"><span>Nome do pedido</span><Input value={draft.title} maxLength={90} placeholder="Opcional" onChange={event => setDraft({ ...draft, title: event.target.value, updatedAt: Date.now() })} /></label>
             <label className="mockup-field"><span>Modelo de camiseta</span>
@@ -815,7 +871,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             </details>
           </Card>
 
-          <Card title="Cores da peça">
+          </div><div data-section="colors"><Card title="Cores da peça">
             <label className="mockup-field"><span>Área a colorir</span>
               <select value={selectedPart} onChange={event => setColorPart(event.target.value as keyof typeof COLOR_LABELS)}>
                 {Object.entries(COLOR_LABELS).filter(([part]) => !['trim', 'cuffs', 'buttons'].includes(part) || draft.garment === 'polo').map(([part, label]) => <option key={part} value={part}>{label}</option>)}
@@ -834,7 +890,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             </div>
           </Card>
 
-          <Card title="Inserir arte">
+          </div><div data-section="art"><Card title="Inserir arte">
             <input ref={fileRef} type="file" multiple accept={ACCEPT_ART} aria-label="Arquivo de arte" hidden onChange={event => {
               addImagesToBatch(Array.from(event.target.files ?? []))
               event.currentTarget.value = ''
@@ -872,7 +928,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             <Button variant="outline" className="w-full justify-start gap-2" disabled={!textValue.trim()} onClick={() => addText(!!editText)}><Type size={16} />{editText ? 'Atualizar texto' : 'Inserir texto'}</Button>
             {selected && pendingText && <Button variant="ghost" size="sm" onClick={() => applySelection(selected)}>Restaurar texto salvo</Button>}
             {textError && <p role="alert">{textError}</p>}
-          </Card>
+          </Card></div></div>
         </aside>
 
         <section className={'mockup-stage' + (expanded ? ' mockup-stage-expanded' : '')}>
@@ -894,12 +950,13 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             </button>)}
           </div>
           <div className="mockup-zoom" role="group" aria-label="Zoom do mockup">
-            <button type="button" className="zoom-art" disabled={!selected} onClick={() => zoomAt('fit')}>Ampliar arte</button>
-            <button type="button" aria-label="Diminuir zoom" onClick={() => zoomAt(zoom / 1.25)}>−</button>
-            <input type="range" aria-label="Zoom" min="50" max="1200" step="10" value={zoom} onChange={e => zoomAt(Number(e.target.value))} />
-            <button type="button" aria-label="Aumentar zoom" onClick={() => zoomAt(zoom * 1.25)}>+</button>
+            <button type="button" className="zoom-art" disabled={!selected || zoomLocked} onClick={() => zoomAt('fit')}>Ampliar arte</button>
+            <button type="button" aria-label="Diminuir zoom" disabled={zoomLocked} onClick={() => zoomAt(zoom / 1.25)}>−</button>
+            <input type="range" aria-label="Zoom" min="50" max="1200" step="10" value={zoom} disabled={zoomLocked} onChange={e => zoomAt(Number(e.target.value))} />
+            <button type="button" aria-label="Aumentar zoom" disabled={zoomLocked} onClick={() => zoomAt(zoom * 1.25)}>+</button>
             <output>{zoom}%</output>
-            <button type="button" onClick={() => setCamera({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })}>Ver peça inteira</button>
+            <button type="button" onClick={() => setCamera({ zoom: 100, x: .5, y: .5, dx: .5, dy: .5 })} title="Voltar à peça inteira (100%)">Cancelar zoom</button>
+            <button type="button" aria-pressed={zoomLocked} title="Bloquear a roda do mouse e controles de ampliação" onClick={()=>setZoomLocked(v=>!v)}>{zoomLocked?<Lock size={14}/>:<Unlock size={14}/>} {zoomLocked?'Destravar zoom':'Travar zoom'}</button>
             <button type="button" aria-pressed={panMode} onClick={() => setPanMode(value => !value)}>{panMode ? 'Mão ativa' : 'Mão / mover tela'}</button>
             <button type="button" aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Sair da tela cheia' : 'Tela cheia'}</button>
           </div>
@@ -948,7 +1005,13 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           <p className="mockup-calibration-note">{ownPhoto ? 'Posição projetada a partir dos pontos marcados na foto. As dimensões de produção pertencem à arte plana.' : `Projeção fotográfica estimada. As medidas em cm pertencem à arte plana; a calibração final exige referências da peça FBS.${isSleeve(view) ? ' Detalhe lateral simulado, sem alterar a matriz.' : ''}`}</p>
         </section>
 
-        <aside className="mockup-controls">
+        <aside className="mockup-controls mockup-right">
+          <nav className="mockup-right-tabs" aria-label="Painéis de propriedades">
+            <button type="button" aria-pressed={rightPanel==='edit'} title="Camadas e propriedades" onClick={()=>setRightPanel(p=>p==='edit'?null:'edit')}><Layers size={17}/><span>Camadas</span></button>
+            <button type="button" aria-pressed={rightPanel==='export'} title="Exportar" onClick={()=>setRightPanel(p=>p==='export'?null:'export')}><ArrowDownToLine size={17}/><span>Exportar</span></button>
+            <button type="button" aria-label={rightPanel?'Recolher painel direito':'Abrir painel direito'} onClick={()=>setRightPanel(p=>p?null:'edit')}>{rightPanel?<PanelRightClose size={17}/>:<PanelRightOpen size={17}/>}</button>
+          </nav>
+          <div className="mockup-right-content" data-panel="edit">
           <Card title={`Camadas · ${draft.layers.length} artes`}>
             <p>Ocultar é apenas para editar: todas as artes continuam nos arquivos de aprovação e produção.</p>
             <div className="mockup-presets">
@@ -995,6 +1058,10 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           </Card>
 
           {selected && <Card key={selected.id} title="Medida e posição">
+            <div className="mockup-presets" aria-label="Editar imagem">
+              <button type="button" disabled={pendingText} onClick={()=>openRetouch('box')}>Cortar</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('circle')}>Cortar círculo</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('polygon')}>Corte livre</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('erase')}>Borracha</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('paint')}>Pintar</button>
+            </div>
+            {selected.shape && <label className="mockup-inline">Cor da forma <input type="color" aria-label="Cor da forma selecionada" value={selected.shapeColor ?? '#202025'} onChange={e=>{if(selected.shape)patchLayer(shapeArtwork(selected.shape,e.target.value))}}/></label>}
             <p>Setas movem 1 mm; Shift + setas, 1 cm. Ctrl+D duplica. Medidas da área visível da arte, sem margens transparentes. Branco e preto também contam como impressão.</p>
             <label className="mockup-field"><span>Local da arte</span>
               <select value={view} onChange={event => {
@@ -1039,7 +1106,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             {relevantPpi === undefined && !selected.rasterInSvg && <p>Arte vetorial · proporção travada</p>}
           </Card>}
 
-          <Card title="Exportar">
+          </div><div className="mockup-right-content" data-panel="export"><Card title="Exportar">
             {nearEdge && <p role="status" className="mockup-warning">Arte próxima à borda da foto padrão. Confira se a prévia mostra a estampa inteira. A matriz DTF mantém a medida original.</p>}
             <label className="mockup-field"><span>Apresentação</span><select aria-label="Apresentação" value={audience} onChange={event => setAudience(event.target.value as ProofAudience)}>
               <option value="client">Aprovação do cliente</option><option value="designer">Ficha do designer</option>
@@ -1096,9 +1163,10 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               await saveDraft(copy, 'order:' + tabs.names.length)
               update({ names: [...tabs.names, copy.title], count: tabs.names.length + 1, active: tabs.names.length })
             })}><Copy className="mr-2 h-3.5 w-3.5" /> Duplicar como variante</Button>
-          </Card>
+          </Card></div>
         </aside>
       </fieldset>
+      {retouch && <StudioRetouch key={retouch.layer.id} initial={retouch.tool} original={retouch.blob} current={retouch.blob} recoverable printWidth={retouch.layer.width} onCancel={()=>setRetouch(undefined)} onSave={saveRetouch}/>}
       <dialog ref={sheetDialog} aria-label="Conferir as medidas para DTF" className="m-auto w-[min(94vw,470px)] rounded-xl bg-card p-5 text-card-foreground shadow-xl backdrop:bg-black/60">
         <h2 className="mb-3 font-bold">Conferir as medidas para DTF</h2>
         <p className="text-sm">Confira as artes que ultrapassam a área de aplicação ou a abertura da polo.</p>

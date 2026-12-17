@@ -278,3 +278,31 @@ export function composeTransfer(layers: Layer[], view: View, garment: Garment, p
 }
 
 export type Transfer = ReturnType<typeof composeTransfer>
+
+
+// Native vector primitives: keep their physical width and ratio independent of zoom.
+export function shapeArtwork(shape: NonNullable<Layer['shape']>, color: string) {
+  const fill = /^#[0-9a-f]{6}$/i.test(color) ? color : '#202025'
+  const h = shape === 'rectangle' ? 60 : 100
+  const content = shape === 'circle' ? `<circle cx="50" cy="50" r="50" fill="${fill}"/>` :
+    `<rect x="0" y="0" width="100" height="${h}" fill="${fill}"/>`
+  return { name: {circle:'Círculo',square:'Quadrado',rectangle:'Retângulo'}[shape], shape, shapeColor: fill,
+    artwork: svgWithBounds(content, {x:0,y:0,w:100,h}), ratio:h/100 }
+}
+
+// Render only the visible SVG viewport. For raster imports the source-pixel
+// count determines the output; vector conversion is an explicit separate choice.
+export async function rasterForRetouch(layer: Layer) {
+  const { loadImageFromBlob, canvasToBlob } = await import('@/lib/imageTools/imageUtils')
+  const root = parseSvg(layer.artwork)
+  const w = Math.max(1, Math.round(layer.pixels ?? layer.width * 600 / 2.54))
+  const h = Math.max(1, Math.round(w * layer.ratio))
+  if (w*h > 48_000_000 || Math.max(w,h)>12000) throw new Error('Arte acima de 48 MP ou 12.000 px por lado. O original foi preservado.')
+  root.setAttribute('width',String(w)); root.setAttribute('height',String(h))
+  const source = await loadImageFromBlob(new Blob([new XMLSerializer().serializeToString(root)],{type:'image/svg+xml'}))
+  const canvas = document.createElement('canvas');canvas.width=w;canvas.height=h
+  const ctx = canvas.getContext('2d')
+  if(!ctx) throw new Error('Não foi possível abrir o editor de pixels.')
+  ctx.drawImage(source,0,0,w,h)
+  return { blob: await canvasToBlob(canvas), width: w }
+}
