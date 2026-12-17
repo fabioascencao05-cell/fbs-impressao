@@ -1,0 +1,25 @@
+name: Teste navegador editor compacto
+on:
+  push:
+    branches: ['fix/mockup-compact-tools-20261217']
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefer-offline --no-audit
+      - run: npm run build
+      - run: npm install --prefix /tmp/fbs-browser --no-audit --no-fund playwright@1.51.1
+      - run: /tmp/fbs-browser/node_modules/.bin/playwright install --with-deps chromium
+      - run: |
+          npm run preview -- --host 127.0.0.1 > /tmp/fbs-preview.log 2>&1 &
+          for i in {1..30}; do curl -fsS http://127.0.0.1:4173/mockup >/dev/null && break; sleep 1; done
+          NODE_PATH=/tmp/fbs-browser/node_modules node scripts/check-compact-editor.cjs
