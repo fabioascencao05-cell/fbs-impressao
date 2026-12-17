@@ -1,9 +1,10 @@
 import { NavLink } from 'react-router-dom'
-import { LayoutGrid, Sparkles, Shirt } from 'lucide-react'
+import { LayoutGrid, Sparkles, Shirt, PenTool } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { cn } from '@/lib/utils'
 
 const NAV = [
+  { to: '/editor', label: 'Editor gráfico', short: 'Editor', icon: PenTool },
   { to: '/studio', label: 'Studio de Imagem', short: 'Studio', icon: Sparkles },
   { to: '/mockup', label: 'Mockup', short: 'Mockup', icon: Shirt },
   { to: '/montar', label: 'Montar Folha', short: 'Folha', icon: LayoutGrid },

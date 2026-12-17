@@ -9,7 +9,7 @@ import { toast } from '@/hooks/use-toast'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText, rasterForRetouch, shapeArtwork } from './artwork'
 import { cameraPercent, distributeLayers, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement } from './physicalScene'
-import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
+import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, takeGraphicLayers, passLayerToGraphic, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, sleeveMeasurements, VIEW_KEYS, VIEWS, type Garment, type Measurements, type SleeveMeasurements, type View } from './garments'
 import type { renderApproval } from './downloads'
 import type { ProofAudience } from './proofLayout'
@@ -335,6 +335,12 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
       catch { if (alive) setStorageFailed(true) }
       if (!alive) return
       const next = saved ?? newDraft()
+      const graphic = takeGraphicLayers()
+      if(graphic?.layers.length){
+        const size=sizeFor(next.sizes[next.garment],graphic.view)
+        const layers=graphic.layers.map((l,i)=>{const layer={...l,id:crypto.randomUUID(),view:graphic.view,x:size.w/2+i*.5,y:size.h/3+i*.5};return {...layer,...guidedPosition(layer,size,next.garment,layer.x,layer.y)}})
+        next.layers=[...next.layers,...layers];setView(graphic.view);setActiveId(layers[0].id)
+      }
       const incoming = takeStudioArt()
       if (incoming) {
         try {
@@ -759,7 +765,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   return (
     <main ref={workspaceRef} className="mockup-workspace">
       <div className="mockup-heading">
-        <div><h1>Mockup de Camiseta <span className="mockup-release">Editor de artes · v17.2</span></h1><p>{!loaded ? 'Carregando rascunho…' : storageFailed ? 'Rascunho indisponível neste navegador' : 'Rascunho neste navegador'}</p></div>
+        <div><h1>Mockup de Camiseta <span className="mockup-release">Editor gráfico · v17.3</span></h1><p>{!loaded ? 'Carregando rascunho…' : storageFailed ? 'Rascunho indisponível neste navegador' : 'Rascunho neste navegador'}</p></div>
         <div className="mockup-heading-actions">
           {!!batch.length && <small>Indique os locais e adicione as artes à peça antes de enviar.</small>}
           {pendingText && <small>Atualize o texto para enviar.</small>}
@@ -851,7 +857,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               </div>
               <NumberField title="Margem da área até a barra da manga (cm)" min={0} max={20} value={measurements.sleeveHemGap} placeholder="A medir"
                 onChange={gap => updateMeasurement('sleeveHemGap', gap)} onClear={() => updateMeasurement('sleeveHemGap', undefined)} />
-              {(['front', 'back'] as const).map(face => {
+              {VIEW_KEYS.filter(face=>!isSleeve(face)||draft.layers.some(l=>l.view===face)).map(face => {
                 const key = face === 'front' ? 'frontNeckGap' : 'backNeckGap'
                 return <NumberField key={key} title={`${VIEWS[face]} — da borda inferior da gola à linha superior da guia (cm)`}
                   min={-20} max={40} value={measurements[key]} placeholder="A medir"
@@ -968,6 +974,8 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               if(layer){setView(layer.view);applySelection(layer);setPanMode(false)}else clearTextSelection()
             }}><option value="">Selecione uma arte</option>{draft.layers.filter(l=>!lockedIds.includes(l.id)&&!hiddenIds.includes(l.id)).map(l=><option key={l.id} value={l.id}>{VIEWS[l.view]} · {l.name}</option>)}</select></label>
             <button type="button" className="mockup-art-primary" disabled={!selected || pendingText} onClick={()=>setArtEditor(true)}><PenTool size={17}/> EDITAR / BAIXAR ARTE</button>
+            <button type="button" disabled={!selected||locked} onClick={()=>{if(selected){passLayerToGraphic(selected,orderKey);navigate("/editor")}}}>Editar fora do mockup</button>
+            <button type="button" disabled={locked} onClick={()=>navigate("/editor")}>Mesa de desenho</button>
             <button type="button" aria-label="Abrir biblioteca de fontes" onClick={()=>setLeftPanel('art')}><Type size={17}/> Fontes</button>
             {!selected && <small>Escolha uma arte acima ou clique nela na camiseta. Importe uma se ainda não houver.</small>}
           </div>
@@ -1001,7 +1009,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             </div>
             {busy && <div className="mockup-loading" role="status">{busy}</div>}
           </div>
-          {compareViews && !expanded && <div className="mockup-compare">{(['front', 'back'] as const).map(face => <button key={face} type="button" aria-pressed={view === face} onClick={() => changeView(face)}><span>{VIEWS[face]}</span><GarmentPreview draft={previewDraft} view={face} modeled={modeled} /></button>)}</div>}
+          {compareViews && !expanded && <div className="mockup-compare">{(['front', 'back'] as const).map(face => <button key={face} type="button" aria-pressed={view === face} onClick={() => changeView(face)}><span>{VIEWS[face]} {draft.layers.some(l=>l.view===face) ? "· com arte" : ""}</span><GarmentPreview draft={previewDraft} view={face} modeled={modeled} /></button>)}</div>}
           {modeled && fitted && <PhotoCalibrationPanel key={`${view}:${measurements.width}:${measurements.height}`} draft={draft} view={view}
             onSave={photo => commit({ ...draft, referencePhotos: { ...draft.referencePhotos, [view]: photo } })} />}
           <div className="mockup-paper-controls" aria-label="Fundo da apresentação">

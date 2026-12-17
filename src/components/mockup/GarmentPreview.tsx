@@ -151,7 +151,7 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
   const id = useId().replace(/[^\w-]/g, '')
   const { garment, layers } = draft
   const colors = draft.colors[garment]
-  const { panel, image, frame: photoFrame, active, face } = studioPhotoScene(draft, view, detail, aspect)
+  const { panel, image, frame: photoFrame, active, other, face } = studioPhotoScene(draft, view, detail, aspect)
   const frame = frameWithPaper(photoFrame, controls.paper, controls.guides, guideCenter(draft.sizes[garment], view), (x, y) => studioPoint(active, draft, x, y))
   const paths = photoPaths(draft, view)
   const photo = assets?.[paths.photo] ?? paths.photo
@@ -184,7 +184,6 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
       <mask id={`${id}-fabric`} maskUnits="userSpaceOnUse" x={image.x} y={image.y} width={image.w} height={image.h} style={{ maskType: 'alpha' }}>
         <image href={photo} x={image.x} y={image.y} width={image.w} height={image.h} preserveAspectRatio="none" />
       </mask>
-      <clipPath id={`${id}-rear-visibility`}><rect x={image.x} y={image.y} width={image.w * .085} height={image.h} /><rect x={image.x + image.w * .915} y={image.y} width={image.w * .085} height={image.h} /></clipPath>
       <clipPath id={`${id}-ink-left`}><path d={panel.left.mask} transform={garmentTransform} /></clipPath>
       <clipPath id={`${id}-ink-right`}><path d={panel.right.mask} transform={garmentTransform} /></clipPath>
       <InkLighting id={`${id}-ink`} photo={photo} frame={frame} image={image} />
@@ -199,9 +198,9 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
       {trim && face === 'front' && <g clipPath={`url(#${id}-button-band)`}><image href={trim} width={STUDIO_WIDTH} height={STUDIO_HEIGHT} preserveAspectRatio="none" filter={`url(#${id}-buttons)`} /></g>}
     </g>
     <g mask={`url(#${id}-fabric)`}>
-      {[active].map(projection => <g key={projection.view} clipPath={isSleeve(projection.view) ? `url(#${id}-ink-${(projection.view === 'left') === (face === 'back') ? 'left' : 'right'})` : undefined}><g clipPath={face === 'back' && isSleeve(projection.view) ? `url(#${id}-rear-visibility)` : undefined}><ArtworkPaint layers={projectedLayers(draft, projection.view, face === 'back')}
+      {[active, ...other.filter(p => isSleeve(p.view))].map(projection => <g key={projection.view} clipPath={isSleeve(projection.view) ? `url(#${id}-ink-${(projection.view === 'left') === (face === 'back') ? 'left' : 'right'})` : undefined} data-sleeve-projection={isSleeve(projection.view) ? projection.view : undefined}><ArtworkPaint layers={projectedLayers(draft, projection.view, face === 'back')}
         transform={projectionTransform(projection, draft)} inkFilter={inkFilter} />
-      </g></g>)}
+      </g>)}
     </g>
     <ArtworkEditor {...controls} layerItems={layerItems} view={view} draft={draft} transform={transform} />
     {numbered && detail !== 'collar' && <ArtworkMarkers layers={layerItems} frame={frame} project={(x, y) => studioPoint(active, draft, x, y)} />}
@@ -317,7 +316,8 @@ function WornPreview({ draft, view, assets, numbered, detail, aspect, ...control
         <image key={part} href={photo} x={image.x} y={image.y} width={image.w} height={image.h}
           mask={`url(#${id}-polo-${part}-mask)`} filter={`url(#${id}-polo-${part})`} />)}
     </g>}
-    {/* Outer-sleeve artwork is shown only in its dedicated lateral photograph. */}
+    {/* Approximate sleeve projection on the worn photo; dedicated lateral views remain the reference. */}
+    {sleeves.map(part=><g key={part.view} data-sleeve-projection={part.view} clipPath={`url(#${id}-worn-${part.view})`}><clipPath id={`${id}-worn-${part.view}`}><path d={part.mask}/></clipPath><ArtworkPaint layers={layers.filter(l=>l.view===part.view)} transform={sleeveTransform(part)} inkFilter={inkFilter}/></g>)}
     {backgroundError && <text x="12" y="45" fontSize="10" fill="#b42318">Fundo do modelo indisponível. Reabra esta vista.</text>}
     <g clipPath={`url(#${id}-torso)`}>
       <clipPath id={`${id}-torso`}><path d={basic ? 'M84 101H334V521L342 543Q210 583 75 543L84 521Z' : panel.body} /></clipPath>
