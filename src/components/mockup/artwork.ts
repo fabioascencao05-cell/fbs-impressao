@@ -2,6 +2,7 @@ import DOMPurify from 'dompurify'
 import { computeContentBox } from '@/lib/trimImage'
 import { rotatedAabbCm } from '@/lib/geometry'
 import type { Layer, Font, TextAlignment } from './draft'
+import { loadCustomFont } from './localFonts'
 import { GARMENTS, POLO_PLACKET, VIEWS, type Garment, type Rect, type View } from './garments'
 import inter from '@fontsource/inter/files/inter-latin-700-normal.woff?url'
 import regular from '@fontsource/inter/files/inter-latin-400-normal.woff?url'
@@ -78,7 +79,7 @@ function svgWithBounds(content: string, box: Rect) {
   return `<svg xmlns="${SVG_NS}" width="${box.w}" height="${box.h}" viewBox="${box.x} ${box.y} ${box.w} ${box.h}">${content}</svg>`
 }
 
-export async function importArtwork(original: File): Promise<Pick<Layer, 'name' | 'artwork' | 'ratio' | 'pixels' | 'rasterInSvg' | 'trimWarning'>> {
+export async function importArtwork(original: File): Promise<Pick<Layer, 'name' | 'artwork' | 'ratio' | 'pixels' | 'rasterInSvg' | 'trimWarning' | 'sourceFile'>> {
   if (original.size > 20_000_000) throw new Error('Use uma arte de até 20 MB por camada.')
   const extension = original.name.split('.').pop()?.toLowerCase()
   const typeFromName = extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg'
@@ -112,6 +113,7 @@ export async function importArtwork(original: File): Promise<Pick<Layer, 'name' 
   const ratio = fillsViewport && vectorRatio ? vectorRatio : box.heightPx / box.widthPx
   return {
     name: original.name,
+    sourceFile: original,
     artwork: svgWithBounds(inner, { x: box.xPx, y: box.yPx, w: box.widthPx, h: box.heightPx }),
     ratio,
     pixels: isSvg ? undefined : box.widthPx,
@@ -150,7 +152,8 @@ export async function vectorText(value: string, font: Font, color: string, align
   if (!text) throw new Error('Digite o texto da estampa.')
   let pending = FONT_CACHE.get(font)
   if (!pending) {
-    pending = Promise.all([import('opentype.js'), fetch(FONT_URLS[font]).then(response => response.arrayBuffer())])
+    const bytes = font.startsWith('local:') ? loadCustomFont(font) : fetch(FONT_URLS[font as keyof typeof FONT_URLS]).then(response => response.arrayBuffer())
+    pending = Promise.all([import('opentype.js'), bytes])
       .then(([opentype, bytes]) => opentype.parse(bytes))
     FONT_CACHE.set(font, pending)
     pending.catch(() => FONT_CACHE.delete(font))
@@ -305,4 +308,77 @@ export async function rasterForRetouch(layer: Layer) {
   if(!ctx) throw new Error('Não foi possível abrir o editor de pixels.')
   ctx.drawImage(source,0,0,w,h)
   return { blob: await canvasToBlob(canvas), width: w }
+}
+
+
+// Replace one explicit vector color at a time. Never rasterize or replace
+// unrelated fills/strokes, gradient references, transparent paint or geometry.
+const VECTOR_PAINT = ['fill','stroke','stop-color','color'] as const
+function colorKey(value: string) {
+  const raw = value.trim().toLowerCase()
+  if (/^#[0-9a-f]{3}$/.test(raw)) return '#' + [...raw.slice(1)].map(c=>c+c).join('')
+  if (/^#[0-9a-f]{6}$/.test(raw)) return raw
+  if (/^(none|transparent|inherit|currentcolor)$/.test(raw) || !raw || raw.startsWith('url(')) return undefined
+  // Browser normalizes CSS named colors and rgb() without changing alpha.
+  if (typeof document === 'undefined') return undefined
+  const ctx = document.createElement('canvas').getContext('2d')
+  if (!ctx) return undefined
+  ctx.fillStyle = '#010203'; ctx.fillStyle = raw
+  const first = ctx.fillStyle
+  ctx.fillStyle = '#040506'; ctx.fillStyle = raw
+  return first === ctx.fillStyle && /^#[0-9a-f]{6}$/i.test(first) ? first.toLowerCase() : undefined
+}
+export function vectorColors(svg: string) {
+  const root = parseSvg(svg)
+  const colors = new Set<string>()
+  for (const node of [root,...root.querySelectorAll('*')]) {
+    for (const attr of VECTOR_PAINT) {
+      const key = colorKey(node.getAttribute(attr) ?? '')
+      if (key) colors.add(key)
+    }
+    for (const declaration of (node.getAttribute('style') ?? '').split(';')) {
+      const i=declaration.indexOf(':')
+      if(i<0 || !VECTOR_PAINT.some(p=>p===declaration.slice(0,i).trim().toLowerCase())) continue
+      const key=colorKey(declaration.slice(i+1)); if(key) colors.add(key)
+    }
+  }
+  if (!root.hasAttribute('fill') && !/\bfill\s*:/.test(root.getAttribute('style')??'')) colors.add('#000000')
+  return [...colors]
+}
+export function recolorVector(svg: string, from: string, to: string) {
+  if (!/^#[0-9a-f]{6}$/i.test(to)) throw new Error('Escolha uma cor válida.')
+  const root = parseSvg(svg)
+  if (root.querySelector('image,feImage')) throw new Error('A arte contém pixels. Use o retoque para editar a imagem.')
+  if (from === '#000000' && !root.hasAttribute('fill') && !/\bfill\s*:/.test(root.getAttribute('style')??'')) root.setAttribute('fill', to)
+  for (const node of [root,...root.querySelectorAll('*')]) {
+    for (const attr of VECTOR_PAINT) if (colorKey(node.getAttribute(attr)??'')===from) node.setAttribute(attr,to)
+    const style=node.getAttribute('style')
+    if(style) node.setAttribute('style',style.split(';').map(declaration=>{
+      const i=declaration.indexOf(':')
+      return i>=0 && VECTOR_PAINT.some(p=>p===declaration.slice(0,i).trim().toLowerCase()) && colorKey(declaration.slice(i+1))===from
+        ? declaration.slice(0,i+1)+to : declaration
+    }).join(';'))
+  }
+  return new XMLSerializer().serializeToString(root)
+}
+
+export async function downloadSelectedArtwork(layer: Layer, mode: 'original'|'native'|'svg'|'print', garment: Garment, ppi: number) {
+  const { downloadBlob } = await import('@/lib/imageTools/imageUtils')
+  const name=layer.name.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g,'-') || 'arte'
+  if (mode==='original') {
+    if(!layer.sourceFile) throw new Error('O arquivo exato não foi guardado nesta importação antiga. Use a arte atual.')
+    downloadBlob(layer.sourceFile,layer.sourceFile.name)
+  } else if(mode==='native') {
+    const result=await rasterForRetouch(layer)
+    downloadBlob(result.blob,name+' - pixels atuais.png')
+  } else if(mode==='svg') {
+    const root=parseSvg(layer.artwork)
+    root.setAttribute('width',`${layer.width*10}mm`)
+    root.setAttribute('height',`${layer.width*layer.ratio*10}mm`)
+    downloadBlob(new Blob([new XMLSerializer().serializeToString(root)],{type:'image/svg+xml'}),name+' - escala real.svg')
+  } else {
+    const { downloadPrint }=await import('./downloads')
+    const transfer=composeTransfer([{...layer,x:0,y:0,angle:0}],layer.view,garment,ppi)
+    await downloadPrint({...transfer,name},ppi,false)
+  }
 }

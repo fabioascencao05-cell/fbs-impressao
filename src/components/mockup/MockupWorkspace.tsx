@@ -19,6 +19,8 @@ import { PhotoCalibrationPanel } from './PhotoCalibrationPanel'
 import { referencePhotoFor } from './referencePhoto'
 import { studioProduct } from './studioPhotos'
 import StudioRetouch, { type Tool } from '../studio/StudioRetouch'
+import ArtEditor from './ArtEditor'
+import { importCustomFonts, listCustomFonts, type LocalFont } from './localFonts'
 import './mockup.css'
 
 const COLOR_LABELS = { all: 'Peça inteira', body: 'Corpo', collar: 'Gola', left: 'Manga esquerda', right: 'Manga direita', trim: 'Frisos', cuffs: 'Punhos', buttons: 'Botões' } as const
@@ -142,6 +144,11 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   const [leftPanel, setLeftPanel] = useState<'piece'|'colors'|'art'|null>(null)
   const [rightPanel, setRightPanel] = useState<'edit'|'export'|null>('edit')
   const [shapeColor, setShapeColor] = useState('#202025')
+  const [artEditor,setArtEditor]=useState(false)
+  const [localFonts,setLocalFonts]=useState<LocalFont[]>([])
+  const [fontMessage,setFontMessage]=useState('')
+  const fontInput=useRef<HTMLInputElement>(null)
+  useEffect(()=>{let live=true;void listCustomFonts().then(fonts=>{if(live)setLocalFonts(fonts)},()=>{if(live)setFontMessage('Biblioteca local indisponível.')});return()=>{live=false}},[])
   const [retouch, setRetouch] = useState<{ layer: Layer; blob: Blob; width: number; tool: Tool }>()
   const [zoomLocked, setZoomLocked] = useState(false)
   const zoomLockRef = useRef(false)
@@ -464,7 +471,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     const art = await importArtwork(new File([blob], retouch.layer.name.replace(/\.[^.]+$/, '') + '-editada.png', {type:'image/png'}))
     const width = retouch.layer.width * (art.pixels ?? retouch.width) / retouch.width
     if (!(width > 0)) throw new Error('Recorte sem área visível.')
-    const changed: Layer = {...retouch.layer, ...art, name:retouch.layer.name, width, text:undefined, shape:undefined, shapeColor:undefined, originalArtwork:undefined, originalPixels:undefined, trimAlpha:undefined}
+    const changed: Layer = {...retouch.layer, ...art, sourceFile:retouch.layer.sourceFile, name:retouch.layer.name, width, text:undefined, shape:undefined, shapeColor:undefined, originalArtwork:undefined, originalPixels:undefined, trimAlpha:undefined}
     commit({...draft,layers:draft.layers.map(l=>l.id===changed.id?changed:l)})
     applySelection(changed)
     setRetouch(undefined)
@@ -583,7 +590,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select'))) return
-      if (busy || retouch || event.defaultPrevented || event.isComposing || drag.current || pan.current) return
+      if (busy || retouch || artEditor || event.defaultPrevented || event.isComposing || drag.current || pan.current) return
       if (event.key === 'Escape') { setExpanded(false); setPanMode(false); return }
       const modifier = event.ctrlKey || event.metaKey
       if (modifier && event.key.toLowerCase() === 'd' && selected && !pendingText && !event.repeat) {
@@ -613,7 +620,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [busy, retouch, undo, selected, removeLayer, draft, pendingText, dimensions, measurements, view, ownPhoto, lockedIds])
+  }, [busy, retouch, artEditor, undo, selected, removeLayer, draft, pendingText, dimensions, measurements, view, ownPhoto, lockedIds])
 
   function startDrag(event: PointerEvent<SVGElement>, layer: Layer, scale = false) {
     if (lockedIds.includes(layer.id) || hiddenIds.includes(layer.id) || drag.current || pan.current || panMode || !event.isPrimary || event.button !== 0 || busy || (pendingText && layer.id !== activeId)) return
@@ -783,6 +790,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             <button type="button" title="Cores da peça" aria-label="Cores da peça" aria-pressed={leftPanel==='colors'} onClick={()=>setLeftPanel(p=>p==='colors'?null:'colors')}><Palette size={19}/></button>
             <button type="button" title="Importar artes e texto" aria-label="Importar artes e texto" aria-pressed={leftPanel==='art'} onClick={()=>setLeftPanel(p=>p==='art'?null:'art')}><ImagePlus size={19}/></button>
             <div className="mockup-rail-divider"/>
+            <button type="button" title="Editar arte individual" aria-label="Editar arte individual" disabled={!selected || pendingText} onClick={()=>setArtEditor(true)}><PenTool size={19}/></button>
             <button type="button" title="Cortar retangular" aria-label="Cortar retangular" disabled={!selected || pendingText} onClick={()=>openRetouch('box')}><Crop size={19}/></button>
             <button type="button" title="Recorte circular" aria-label="Recorte circular" disabled={!selected || pendingText} onClick={()=>openRetouch('circle')}><Circle size={19}/></button>
             <button type="button" title="Recorte livre" aria-label="Recorte livre" disabled={!selected || pendingText} onClick={()=>openRetouch('polygon')}><PenTool size={19}/></button>
@@ -914,9 +922,14 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             <div className="mockup-inline">
               <select aria-label="Fonte" value={font} onChange={event => setFont(event.target.value as Font)}>
                 {Object.entries(FONT_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                {localFonts.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+                {font.startsWith('local:')&&!localFonts.some(f=>f.id===font)&&<option value={font}>Fonte local indisponível</option>}
               </select>
               <input type="color" aria-label="Cor do texto" value={ink} onChange={event => setInk(event.target.value)} />
             </div>
+            <input ref={fontInput} type="file" accept=".ttf,.otf,.woff" multiple hidden aria-label="Arquivos de fontes" onChange={e=>{const files=Array.from(e.currentTarget.files??[]);e.currentTarget.value='';void action('Importando fontes…',async()=>{const result=await importCustomFonts(files);setLocalFonts(result.fonts);setFontMessage(result.errors.length?result.errors.join(' · '):result.fonts.length+' fontes locais disponíveis.');if(result.fonts.length)setFont(result.fonts[result.fonts.length-1].id)})}}/>
+            <Button size="sm" variant="outline" onClick={()=>fontInput.current?.click()}>Importar fontes TTF / OTF / WOFF</Button>
+            {fontMessage&&<p role="status">{fontMessage}</p>}
             <div className="mockup-pair">
               <label className="mockup-field"><span>Alinhamento do texto</span>
                 <select value={alignment} onChange={event => setAlignment(event.target.value as TextAlignment)}>
@@ -1058,6 +1071,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           </Card>
 
           {selected && <Card key={selected.id} title="Medida e posição">
+            <Button size="sm" disabled={pendingText} onClick={()=>setArtEditor(true)}>Editar / baixar arte selecionada</Button>
             <div className="mockup-presets" aria-label="Editar imagem">
               <button type="button" disabled={pendingText} onClick={()=>openRetouch('box')}>Cortar</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('circle')}>Cortar círculo</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('polygon')}>Corte livre</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('erase')}>Borracha</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('paint')}>Pintar</button>
             </div>
@@ -1166,6 +1180,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           </Card></div>
         </aside>
       </fieldset>
+      {artEditor && selected && <ArtEditor key={selected.id} layer={selected} garment={draft.garment} onClose={()=>setArtEditor(false)} onApply={patch=>{patchLayer(patch);applySelection({...selected,...patch});setArtEditor(false)}} onRetouch={tool=>{setArtEditor(false);openRetouch(tool)}}/>}
       {retouch && <StudioRetouch key={retouch.layer.id} initial={retouch.tool} original={retouch.blob} current={retouch.blob} recoverable printWidth={retouch.layer.width} onCancel={()=>setRetouch(undefined)} onSave={saveRetouch}/>}
       <dialog ref={sheetDialog} aria-label="Conferir as medidas para DTF" className="m-auto w-[min(94vw,470px)] rounded-xl bg-card p-5 text-card-foreground shadow-xl backdrop:bg-black/60">
         <h2 className="mb-3 font-bold">Conferir as medidas para DTF</h2>

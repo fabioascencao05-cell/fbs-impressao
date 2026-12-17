@@ -3,7 +3,7 @@ import type { PaperGuide } from './physicalScene'
 import type { ReferencePhoto } from './referencePhoto'
 
 export const FONT_LABELS = { inter: 'Inter Bold', regular: 'Inter Regular', heavy: 'Inter Black', slanted: 'Inter Bold Italic', archivo: 'Archivo Black', playfair: 'Playfair Display', serifItalic: 'Playfair Italic' } as const
-export type Font = keyof typeof FONT_LABELS
+export type Font = keyof typeof FONT_LABELS | `local:${string}`
 
 export type TextAlignment = 'left' | 'center' | 'right'
 
@@ -17,6 +17,7 @@ export interface Layer {
   angle: number
   ratio: number
   artwork: string
+  sourceFile?: File
   shape?: 'circle' | 'square' | 'rectangle'
   shapeColor?: string
   pixels?: number
