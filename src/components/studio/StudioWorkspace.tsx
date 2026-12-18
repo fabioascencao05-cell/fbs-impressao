@@ -35,6 +35,8 @@ import { computeContentBox, type ContentBox } from '@/lib/trimImage'
 import { passArtToMockup, readLocalProject, saveLocalProject } from '@/components/mockup/draft'
 import { VIEWS, VIEW_KEYS, type View } from '../mockup/garments'
 import StudioRetouch, { type Tool } from './StudioRetouch'
+import { PreviewBackground } from './PreviewBackground'
+import { CHECKER, previewFill } from './previewFill'
 import { QuickPrint } from './QuickPrint'
 import StudioText from './StudioText'
 import { newLayer, type TextLayer } from './textPath'
@@ -75,10 +77,6 @@ function releaseAsset(asset: StudioAsset) {
 }
 
 const ACCEPTED = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])
-
-// Checkerboard so transparency (removed background) is obvious in the preview.
-const CHECKER =
-  'conic-gradient(#c9ccd4 0deg 90deg, #f4f5f7 90deg 180deg, #c9ccd4 180deg 270deg, #f4f5f7 270deg 360deg)'
 
 function loadDims(blob: Blob): Promise<{ width: number; height: number }> {
   return new Promise((resolve) => {
@@ -788,7 +786,7 @@ export default function StudioWorkspace() {
   const isVector = !!(selected?.svg || selected?.halftoneSvg)
   const targetWidth = Number(printWidth.replace(',', '.'))
   const physicalPpi = sourcePixels && targetWidth > 0 ? sourcePixels * 2.54 / targetWidth : null
-  const previewBg = previewBackground === 'checker' ? CHECKER : previewBackground==='shirt' ? selected?.screen?.color ?? fabric : previewBackground
+  const previewBg = previewFill(previewBackground, selected?.screen?.color ?? fabric)
   const paper = selected?.paper ?? 'A4'
   const frame = currentBox && !currentBox.empty && !currentBox.scanFailed ? frameSize(paper,currentBox) : null
   const picking = pick && tool==='Fundo' && backgroundQuality==='flat' && !retouch && !compare && !showOriginal
@@ -995,12 +993,7 @@ export default function StudioWorkspace() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">
-                <label className="flex items-center gap-1">Fundo
-                  <select className="rounded border bg-card px-1 py-0.5" value={previewBackground} onChange={event => setPreviewBackground(event.target.value)}>
-                    <option value="shirt">Camiseta</option><option value="checker">Transparente</option><option value="#f7f7f7">Branco</option><option value="#171717">Preto</option>
-                    <option value="#633e2d">Marrom</option><option value="#eee4ce">Off-white</option>
-                  </select>
-                </label>
+                <PreviewBackground value={previewBackground} onChange={setPreviewBackground} shirt={screen?.color ?? fabric}/>
                 <Button variant="outline" size="sm" disabled={!!retouch} aria-label="Diminuir zoom" onClick={() => setZoom(z => Math.max(50, z - 25))}>−</Button>
                 <label className="flex items-center gap-1">Zoom <input type="range" min="50" max="800" step="25" value={zoom} disabled={!!retouch} onChange={event => setZoom(Number(event.target.value))} /> {zoom}%</label>
                 <Button variant="outline" size="sm" disabled={!!retouch} aria-label="Aumentar zoom" onClick={() => setZoom(z => Math.min(800, z + 25))}>+</Button>
@@ -1269,26 +1262,7 @@ export default function StudioWorkspace() {
                 <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
                   <CircleDot className="h-4 w-4 text-primary" /> Halftone
                 </div>
-                <p className="mb-3 text-[11px] leading-relaxed text-muted-foreground">
-                  Importe e obtenha a retícula automaticamente. Ajuste a cor da camiseta quando precisar.
-                </p>
-                <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
-                  {(['shirt','mono', 'cmyk'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      disabled={adjustmentDisabled || !!screen}
-                      onClick={() => setHalftoneMode(mode)}
-                      className={cn(
-                        'rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-all',
-                        halftoneMode === mode ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'
-                      )}
-                    >
-                      {mode==='shirt'?'Camiseta':mode === 'mono' ? '1 cor + SVG' : 'CMYK visual'}
-                    </button>
-                  ))}
-                </div>
-                {halftoneMode==='shirt' ? <div className="grid gap-2 text-xs">
+                {halftoneMode==='shirt' && <div className="grid gap-2 text-xs">
                   <label className="flex items-center justify-between">Cor da camiseta
                     <input type="color" aria-label="Cor da camiseta" value={fabric} disabled={adjustmentDisabled}
                       onChange={e=>adjustScreen({color:e.target.value})}/>
@@ -1298,62 +1272,80 @@ export default function StudioWorkspace() {
                       <button type="button" key={color} aria-label={name} title={name} aria-pressed={fabric===color} disabled={adjustmentDisabled}
                         className="h-6 w-6 rounded-full border aria-pressed:ring-2 aria-pressed:ring-primary" style={{background:color}}
                         onClick={()=>adjustScreen({color})}/>)}
-                    <span>{fabric}</span>
                   </div>
-                  <label className="flex items-center gap-2"><input type="checkbox" checked={cleanBackground} disabled={adjustmentDisabled} onChange={e=>adjustScreen({cleanBackground:e.target.checked})}/> Limpeza automática de fundo sólido</label>
-                  <RangeControl id="ink-limit" label="Tolerância" min={1} max={40} value={Math.round(inkLimit*100/255)} suffix="%" onChange={v=>adjustScreen({tolerance:Math.round(v*255/100)})} disabled={adjustmentDisabled}/>
-                  <RangeControl id="frequency" label="Frequência" min={15} max={65} value={lpi} suffix=" LPI" onChange={v=>adjustScreen({lpi:v})} disabled={adjustmentDisabled}/>
-                  <details className="rounded-lg border p-2"><summary className="cursor-pointer font-medium">Ajustes avançados</summary>
-                    <div className="mt-2 space-y-2">
+                </div>}
+                <details key={selected.id} className="mt-3 rounded-lg border p-2 text-xs">
+                  <summary className="cursor-pointer font-medium">Ajustes avançados{halftoneMode==='mono'?' · 1 cor + SVG':halftoneMode==='cmyk'?' · CMYK visual':''}</summary>
+                  <div className="mt-3">
+                    <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
+                      {(['shirt','mono', 'cmyk'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          disabled={adjustmentDisabled || !!screen}
+                          onClick={() => setHalftoneMode(mode)}
+                          className={cn(
+                            'rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-all',
+                            halftoneMode === mode ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'
+                          )}
+                        >
+                          {mode==='shirt'?'Camiseta':mode === 'mono' ? '1 cor + SVG' : 'CMYK visual'}
+                        </button>
+                      ))}
+                    </div>
+                    {halftoneMode==='shirt' ? <div className="grid gap-2 text-xs">
+                      <label className="flex items-center gap-2"><input type="checkbox" checked={cleanBackground} disabled={adjustmentDisabled} onChange={e=>adjustScreen({cleanBackground:e.target.checked})}/> Limpeza automática de fundo sólido</label>
+                      <RangeControl id="ink-limit" label="Tolerância" min={1} max={40} value={Math.round(inkLimit*100/255)} suffix="%" onChange={v=>adjustScreen({tolerance:Math.round(v*255/100)})} disabled={adjustmentDisabled}/>
+                      <RangeControl id="frequency" label="Frequência" min={15} max={65} value={lpi} suffix=" LPI" onChange={v=>adjustScreen({lpi:v})} disabled={adjustmentDisabled}/>
                       <RangeControl id="ink-recovery" label="Restaurar cor da tinta" min={0} max={100} value={restoreInk} suffix="%" onChange={v=>adjustScreen({restoreInk:v})} disabled={adjustmentDisabled}/>
                       <label className="flex items-center gap-2"><input type="checkbox" checked={pixelGrid} disabled={adjustmentDisabled} onChange={e=>adjustScreen({pixelGrid:e.target.checked})}/> Grade de pixels (retícula fotográfica)</label>
-                      <Button size="sm" variant="outline" disabled={adjustmentDisabled} onClick={()=>adjustScreen(DEFAULT_SHIRT_SCREEN)}>Restaurar parâmetros padrão</Button>
+                      <Button size="sm" variant="outline" disabled={adjustmentDisabled} onClick={()=>adjustScreen({...DEFAULT_SHIRT_SCREEN,color:fabric})}>Restaurar parâmetros padrão</Button>
+                      <span className="text-[11px] text-muted-foreground">Ponto redondo · {screenGeometry(settings,printPpi).lpi.toFixed(2)} LPI · {screenGeometry(settings,printPpi).angle.toFixed(2)}° efetivos</span>
+                    </div> : <div className="space-y-2.5">
+                      <RangeControl id="halftone-dot" label="Tamanho do ponto" value={Math.min(halftoneDotSize, spacing)} min={2} max={Math.min(48, spacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneDotSize} />
+                      <RangeControl id="halftone-spacing" label="Espaçamento" value={spacing} min={minSpacing} max={Math.max(64, minSpacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneSpacing} />
+                      <RangeControl id="halftone-intensity" label="Intensidade" value={halftoneIntensity} min={20} max={180} suffix="%" disabled={adjustmentDisabled} onChange={setHalftoneIntensity} />
+                    </div>}
+                    <div className="mt-3">
+                      <span className="mb-1.5 block text-[11px] font-medium text-muted-foreground">Ângulo da retícula</span>
+                      <div className="grid grid-cols-5 gap-1">
+                        {[0, 15, 22.5, 30, 45, 60, 75, 90].map((angle) => (
+                          <button
+                            key={angle}
+                            type="button"
+                            disabled={adjustmentDisabled}
+                            onClick={() => halftoneMode==='shirt'?adjustScreen({angle}):setHalftoneAngle(angle)}
+                            className={cn(
+                              'rounded-md border px-1 py-1 text-[10px] font-semibold tabular-nums transition-colors',
+                              halftoneAngle === angle ? 'border-primary bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted/50'
+                            )}
+                          >
+                            {angle}°
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </details>
-                  <span className="text-[11px] text-muted-foreground">Ponto redondo · {screenGeometry(settings,printPpi).lpi.toFixed(2)} LPI · {screenGeometry(settings,printPpi).angle.toFixed(2)}° efetivos</span>
-                </div> : <div className="space-y-2.5">
-                  <RangeControl id="halftone-dot" label="Tamanho do ponto" value={Math.min(halftoneDotSize, spacing)} min={2} max={Math.min(48, spacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneDotSize} />
-                  <RangeControl id="halftone-spacing" label="Espaçamento" value={spacing} min={minSpacing} max={Math.max(64, minSpacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneSpacing} />
-                  <RangeControl id="halftone-intensity" label="Intensidade" value={halftoneIntensity} min={20} max={180} suffix="%" disabled={adjustmentDisabled} onChange={setHalftoneIntensity} />
-                </div>}
-                <div className="mt-3">
-                  <span className="mb-1.5 block text-[11px] font-medium text-muted-foreground">Ângulo da retícula</span>
-                  <div className="grid grid-cols-5 gap-1">
-                    {[0, 15, 22.5, 30, 45, 60, 75, 90].map((angle) => (
-                      <button
-                        key={angle}
-                        type="button"
-                        disabled={adjustmentDisabled}
-                        onClick={() => halftoneMode==='shirt'?adjustScreen({angle}):setHalftoneAngle(angle)}
-                        className={cn(
-                          'rounded-md border px-1 py-1 text-[10px] font-semibold tabular-nums transition-colors',
-                          halftoneAngle === angle ? 'border-primary bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted/50'
-                        )}
-                      >
-                        {angle}°
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {halftoneMode === 'mono' && <label className="mt-3 block text-xs"><input type="checkbox" checked={invert} onChange={e => setInvert(e.target.checked)} /> Pontos nas áreas claras (arte branca)</label>}
-                {halftoneMode === 'shirt' ? null : halftoneMode === 'mono' ? (
-                  <label className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-2.5 py-2 text-[11px] font-medium text-muted-foreground">
-                    <span className="flex items-center gap-1.5"><Palette className="h-3.5 w-3.5 text-primary" /> Cor dos pontos</span>
-                    <input
-                      type="color"
-                      value={halftoneColor}
-                      disabled={adjustmentDisabled}
-                      onChange={(event) => setHalftoneColor(event.target.value)}
-                      className="h-6 w-8 cursor-pointer rounded border border-border bg-transparent p-0.5 disabled:cursor-not-allowed"
-                      aria-label="Cor dos pontos do halftone"
-                    />
-                  </label>
-                ) : (
-                  <p className="mt-3 rounded-xl border border-primary/15 bg-primary/5 px-2.5 py-2 text-[10px] leading-relaxed text-muted-foreground">
-                    CMYK é um efeito visual em PNG RGB. A separação de tinta e o perfil final continuam no RIP da impressão.
-                  </p>
-                )}
+                    {halftoneMode === 'mono' && <label className="mt-3 block text-xs"><input type="checkbox" checked={invert} onChange={e => setInvert(e.target.checked)} /> Pontos nas áreas claras (arte branca)</label>}
+                    {halftoneMode === 'shirt' ? null : halftoneMode === 'mono' ? (
+                      <label className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-2.5 py-2 text-[11px] font-medium text-muted-foreground">
+                        <span className="flex items-center gap-1.5"><Palette className="h-3.5 w-3.5 text-primary" /> Cor dos pontos</span>
+                        <input
+                          type="color"
+                          value={halftoneColor}
+                          disabled={adjustmentDisabled}
+                          onChange={(event) => setHalftoneColor(event.target.value)}
+                          className="h-6 w-8 cursor-pointer rounded border border-border bg-transparent p-0.5 disabled:cursor-not-allowed"
+                          aria-label="Cor dos pontos do halftone"
+                        />
+                      </label>
+                    ) : (
+                      <p className="mt-3 rounded-xl border border-primary/15 bg-primary/5 px-2.5 py-2 text-[10px] leading-relaxed text-muted-foreground">
+                        CMYK é um efeito visual em PNG RGB. A separação de tinta e o perfil final continuam no RIP da impressão.
+                      </p>
+                    )}
 
+                  </div>
+                </details>
                 <Button className="mt-3 w-full" variant="secondary" disabled={adjustmentDisabled || selected.halftoneApplied} onClick={() => void runHalftone(selected)}>
                   <CircleDot className="h-4 w-4" /> {selected.halftoneApplied ? 'Halftone concluído' : 'Criar halftone'}
                 </Button>

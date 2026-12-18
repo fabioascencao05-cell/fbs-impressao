@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { PreviewBackground } from './PreviewBackground'
+import { previewFill } from './previewFill'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, Download, Eye, Loader2, SendHorizonal, Shirt, SlidersHorizontal, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -38,7 +40,25 @@ type Props = {
 export function QuickPrint(p:Props) {
   const a=p.asset
   const [original,setOriginal]=useState(false)
-  const [zoom,setZoom]=useState(false)
+  const [background,setBackground]=useState('shirt')
+  const [zoom,setZoom]=useState(100)
+  const viewport=useRef<HTMLDivElement>(null)
+  const position=useRef({x:.5,y:.5})
+  const pan=useRef<{x:number;y:number} | null>(null)
+  function changeZoom(value:number) {
+    const el=viewport.current
+    if(el) position.current={
+      x:(el.scrollLeft+el.clientWidth/2)/el.scrollWidth,
+      y:(el.scrollTop+el.clientHeight/2)/el.scrollHeight,
+    }
+    setZoom(value)
+  }
+  useLayoutEffect(()=>{
+    const el=viewport.current
+    if(!el) return
+    el.scrollLeft=el.scrollWidth*position.current.x-el.clientWidth/2
+    el.scrollTop=el.scrollHeight*position.current.y-el.clientHeight/2
+  },[zoom])
   const [drag,setDrag]=useState(false)
   const name=colors.find(([,value])=>value===p.color)?.[0] ?? p.color
   const width=Number(a?.printWidth?.replace(',','.'))
@@ -47,14 +67,14 @@ export function QuickPrint(p:Props) {
     <legend className="flex items-center gap-2 text-sm font-semibold"><Shirt size={17}/>Camiseta <span className="font-normal text-muted-foreground">{name}</span></legend>
     <div className="flex flex-wrap items-center gap-2.5">
       {colors.map(([label,value])=><button type="button" key={value} aria-label={label} title={label}
-        aria-pressed={value===p.color} style={{background:value}} onClick={()=>{setOriginal(false);p.chooseColor(value)}}
+        aria-pressed={value===p.color} style={{background:value}} onClick={()=>{setOriginal(false);setBackground('shirt');p.chooseColor(value)}}
         className="grid h-8 w-8 place-items-center rounded-full border border-slate-400/50 ring-offset-2 ring-offset-card aria-pressed:ring-2 aria-pressed:ring-primary">
         {value===p.color && <Check size={17} color={['#ffffff','#eee4ce'].includes(value)?'#111':'white'}/>}
       </button>)}
       <label title="Outra cor" className="relative grid h-8 w-8 cursor-pointer place-items-center overflow-hidden rounded-full border" style={{background:'conic-gradient(#ef4444,#facc15,#22c55e,#06b6d4,#6366f1,#ec4899,#ef4444)'}}>
         <span className="grid h-5 w-5 place-content-center rounded-full bg-card">+</span>
         <input aria-label="Cor da camiseta" type="color" value={p.color} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-          onChange={e=>{setOriginal(false);p.chooseColor(e.target.value)}}/>
+          onChange={e=>{setOriginal(false);setBackground('shirt');p.chooseColor(e.target.value)}}/>
       </label>
     </div>
   </fieldset>
@@ -88,15 +108,38 @@ export function QuickPrint(p:Props) {
         <Button size="icon" variant="ghost" disabled={pending} aria-label="Remover arte" onClick={p.remove}><Trash2/></Button>
       </header>
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_350px] lg:pb-1">
-        <section className="fbs-preview-panel flex min-h-[32vh] min-w-0 flex-col overflow-hidden rounded-2xl border bg-card lg:min-h-[440px]">
+        <section className="fbs-preview-panel flex min-h-[max(310px,36vh)] min-w-0 flex-col overflow-hidden rounded-2xl border bg-card lg:min-h-[440px]">
           <div className="flex flex-wrap items-center justify-between gap-1 p-2">
             <Button size="sm" variant="ghost" aria-pressed={original} disabled={pending || !a.screen} onClick={()=>setOriginal(!original)}><Eye/>{original?'Ver resultado':'Ver original'}</Button>
-            <Button size="sm" variant="ghost" onClick={()=>setZoom(!zoom)}>{zoom?<ZoomOut/>:<ZoomIn/>}{zoom?'Enquadrar':'Ampliar'}</Button>
             {a.screen && <Button size="sm" variant="ghost" disabled={pending} onClick={p.undo}><Undo2/>Desfazer halftone</Button>}
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-1 border-t px-3 py-1.5">
+            <PreviewBackground value={background} shirt={a.screen?.color ?? p.color} onChange={setBackground}/>
+            <div className="flex items-center gap-1">
+              <Button size="icon" variant="outline" className="h-8 w-8" aria-label="Diminuir zoom" disabled={zoom<=100} onClick={()=>changeZoom(zoom-50)}><ZoomOut/></Button>
+              <output className="w-12 text-center text-xs tabular-nums" aria-label="Zoom da prévia">{zoom}%</output>
+              <Button size="icon" variant="outline" className="h-8 w-8" aria-label="Aumentar zoom" disabled={zoom>=800} onClick={()=>changeZoom(zoom+50)}><ZoomIn/></Button>
+              <Button size="sm" variant="ghost" disabled={zoom===100} onClick={()=>changeZoom(100)}>Enquadrar</Button>
+            </div>
+          </div>
           <div className="relative min-h-0 flex-1">
-            <div className="absolute inset-0 overflow-auto" style={{background:original || !a.screen?'#888':a.screen.color}}>
-              <img className={zoom?'w-[210%] max-w-none':'h-full w-full object-contain p-4'} src={original?a.originalUrl:a.resultUrl} alt={a.name}/>
+            <div ref={viewport} className={cn('absolute inset-0 overflow-auto',zoom>100 && 'cursor-grab active:cursor-grabbing')}
+              style={{background:previewFill(background,a.screen?.color ?? p.color),backgroundSize:'20px 20px'}}
+              onPointerDown={e=>{
+                if(zoom<=100 || e.pointerType!=='mouse' || e.button!==0) return
+                const el=e.currentTarget
+                pan.current={x:e.clientX+el.scrollLeft,y:e.clientY+el.scrollTop}
+                el.setPointerCapture(e.pointerId)
+              }}
+              onPointerMove={e=>{
+                if(!pan.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+                e.currentTarget.scrollLeft=pan.current.x-e.clientX
+                e.currentTarget.scrollTop=pan.current.y-e.clientY
+              }}
+              onLostPointerCapture={()=>{pan.current=null}}>
+              <img className="max-w-none select-none object-contain" draggable={false}
+                style={{width:zoom+'%',height:zoom+'%',padding:zoom*0.12}}
+                src={original?a.originalUrl:a.resultUrl} alt={a.name}/>
             </div>
             {pending && <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background/85 text-sm">
               <Loader2 className="animate-spin text-primary"/>{a.busy || 'Preparando a estampa…'}
@@ -114,7 +157,7 @@ export function QuickPrint(p:Props) {
                 aria-pressed={typeof size==='number' ? !a.fitPaper && width===size : !!a.fitPaper && a.paper===size}
                 onClick={()=>{setOriginal(false);p.chooseSize(size)}}>{size===28?'Costas 28 cm':size===9?'Peito 9 cm':size}</button>)}</div>
             <p className="text-sm">{cm(width)} × {cm(width*a.height/a.width)} cm · {a.printPpi} DPI</p>
-            {!a.screen.before.svg && a.sourceWidth*2.54/width<150 && <p className="text-xs text-amber-700 dark:text-amber-300">A imagem pode ficar pixelada. Confira em “Ampliar” ou escolha um tamanho menor.</p>}
+            {!a.screen.before.svg && a.sourceWidth*2.54/width<150 && <p className="text-xs text-amber-700 dark:text-amber-300">A imagem pode ficar pixelada. Confira com o zoom ou escolha um tamanho menor.</p>}
           </div>}
           {a.quickError && !pending && <p role="alert" className="rounded-lg border border-amber-500/50 p-3 text-sm">{a.quickError}{a.screen && ' O PNG mantém a última versão exibida.'}</p>}
           <div className="space-y-2">

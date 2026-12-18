@@ -74,6 +74,7 @@ async function run() {
     await button('Peito 9 cm').click()
     await page.getByLabel('Saída PNG').selectOption('300')
     await button('Halftone').click()
+    await page.getByText('Ajustes avançados',{exact:true}).click()
     await button('1 cor + SVG').click()
     await button('Criar halftone').click()
     await page.getByText('Retícula aplicada',{exact:true}).waitFor({timeout:60000})
