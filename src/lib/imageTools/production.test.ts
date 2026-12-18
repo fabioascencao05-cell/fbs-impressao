@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { exactTrace } from './exactTrace'
 import { cutout } from './cutout'
-import { screenStrip } from './shirtScreen'
+import { DEFAULT_SHIRT_SCREEN, screenGeometry, screenStrip } from './shirtScreen'
 import { frameSize } from '../../components/studio/frameSize'
 import { printSize } from './printPng'
 
@@ -39,6 +39,24 @@ describe('Tratamento e impressão',()=>{
     expect(rgba[11]).toBe(0)
     expect([...rgba.slice(4,7)]).toEqual(inverse)
     if(color!=='#123456') expect(rgba[7]).toBe(255)
+  })
+  it('usa a grade de 35 LPI e 22,5 graus a 300 PPI',()=>{
+    const geometry=screenGeometry(DEFAULT_SHIRT_SCREEN,300)
+    expect(geometry.lpi).toBeCloseTo(35.11,2)
+    expect(geometry.angle).toBeCloseTo(20.56,2)
+  })
+  it('recupera a cor da tinta em tons médios sem deixar pixels semitransparentes',()=>{
+    const w=128
+    const data=new Uint8ClampedArray(w*w*4)
+    for(let i=0;i<data.length;i+=4) data.set([130,40,10,255],i)
+    screenStrip(data,w,0,300,DEFAULT_SHIRT_SCREEN)
+    const visible=data.filter((_,i)=>i%4===3).filter(Boolean)
+    expect(visible.length).toBeGreaterThan(w*w*.35)
+    expect(visible.length).toBeLessThan(w*w*.65)
+    const i=data.findIndex((v,i)=>i%4===3&&v===255)-3
+    expect(data[i]).toBeGreaterThan(130)
+    expect(data[i+1]).toBeGreaterThan(40)
+    expect(new Set(data.filter((_,i)=>i%4===3))).toEqual(new Set([0,255]))
   })
   it('reticula o meio-tom sem emendas entre blocos nem opacidades intermediárias',()=>{
     const width=64, height=80

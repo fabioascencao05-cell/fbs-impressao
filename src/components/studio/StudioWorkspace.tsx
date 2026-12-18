@@ -41,12 +41,15 @@ import { newLayer, type TextLayer } from './textPath'
 import { frameSize } from './frameSize'
 import { PrintFrame } from './printFrame'
 import type { StudioAsset, StudioUndo } from './studioTypes'
+import { DEFAULT_SHIRT_SCREEN, screenGeometry, type ShirtScreen } from '@/lib/imageTools/shirtScreen'
 import { processHalftone, type HalftoneJob } from '@/lib/imageTools/halftoneJob'
 
 let studioLoaded = false
 let studioWrite = Promise.resolve()
 let sessionAssets: StudioAsset[] = []
 let sessionSelection: string | null = null
+type ScreenSize = Pick<StudioAsset,'printWidth'|'printPpi'|'paper'|'showFrame'|'fitPaper'|'placement'>
+type AutoScreenRequest = { settings:ShirtScreen; size?:Partial<ScreenSize> }
 type SavedAsset = Omit<StudioAsset, 'originalUrl' | 'resultUrl' | 'busy' | 'progress'>
 
 function widthFor(asset: StudioAsset) {
@@ -177,10 +180,16 @@ export default function StudioWorkspace() {
   const [halftoneMode, setHalftoneMode] = useState<HalftoneMode|'shirt'>('shirt')
   const [fabric,setFabric] = useState('#000000')
   const [lpi,setLpi] = useState(35)
-  const [inkLimit,setInkLimit] = useState(12)
+  const [inkLimit,setInkLimit] = useState(DEFAULT_SHIRT_SCREEN.tolerance)
+  const [cleanBackground,setCleanBackground]=useState(true)
+  const [restoreInk,setRestoreInk]=useState(50)
+  const [pixelGrid,setPixelGrid]=useState(true)
+  const [autoQueue,setAutoQueue]=useState<string[]>([])
+  const [scheduled,setScheduled]=useState<{id:string;request:AutoScreenRequest}>()
+  const autoInputRef=useRef<HTMLInputElement>(null)
   const [halftoneDotSize, setHalftoneDotSize] = useState(12)
   const [halftoneSpacing, setHalftoneSpacing] = useState(18)
-  const [halftoneAngle, setHalftoneAngle] = useState(45)
+  const [halftoneAngle, setHalftoneAngle] = useState(22.5)
   const [halftoneIntensity, setHalftoneIntensity] = useState(100)
   const [halftoneColor, setHalftoneColor] = useState('#111111')
   const [showOriginal, setShowOriginal] = useState(false)
@@ -218,6 +227,9 @@ export default function StudioWorkspace() {
     setInkLimit(screen.tolerance)
     setHalftoneAngle(screen.angle)
     setHalftoneMode('shirt')
+    setCleanBackground(screen.cleanBackground ?? false)
+    setRestoreInk(screen.restoreInk ?? 0)
+    setPixelGrid(screen.pixelGrid ?? false)
     setPreviewBackground('shirt')
   },[screen])
   useEffect(() => {
@@ -275,7 +287,7 @@ export default function StudioWorkspace() {
 
   useEffect(() => () => { if (removed) removed.items.forEach(releaseAsset) }, [removed])
 
-  const addFiles = useCallback(async (files: File[], textLayer?: TextLayer) => {
+  const addFiles = useCallback(async (files: File[], textLayer?: TextLayer, auto = false) => {
     if (anyBusy || retouch) return
     const accepted = files.filter((f) => ACCEPTED.has(f.type) && f.size <= 20_000_000)
     const skipped = files.length - accepted.length
@@ -289,6 +301,7 @@ export default function StudioWorkspace() {
         id: crypto.randomUUID(),
         name: file.name,
         textLayer,
+        ...(auto ? {printWidth:'28',printPpi:300} : {}),
         originalUrl: url,
         originalFile: file,
         originalWidth: width,
@@ -321,6 +334,17 @@ export default function StudioWorkspace() {
         setSelectedId(valid[0].id)
         setShowOriginal(false)
         setRetouch(false)
+        if(auto) {
+          setTool('Retícula')
+          setHalftoneMode('shirt')
+          setLpi(DEFAULT_SHIRT_SCREEN.lpi)
+          setHalftoneAngle(DEFAULT_SHIRT_SCREEN.angle)
+          setInkLimit(DEFAULT_SHIRT_SCREEN.tolerance)
+          setRestoreInk(DEFAULT_SHIRT_SCREEN.restoreInk ?? 50)
+          setPixelGrid(true)
+          setCleanBackground(true)
+          setAutoQueue(valid.map(a=>a.id))
+        }
       })
     }
     if (skipped > 0 || valid.length < created.length) {
@@ -336,7 +360,7 @@ export default function StudioWorkspace() {
   // refreshes its dimensions.
   const setResult = useCallback(
     async (id: string, blob: Blob, extra?: Partial<StudioAsset>, options?: {
-      dims?:{width:number;height:number}; signal?:AbortSignal; undoing?:boolean
+      dims?:{width:number;height:number}; signal?:AbortSignal; undoing?:boolean; undoSnapshot?:StudioUndo
     }) => {
       const dims = options?.dims ?? await loadDims(blob)
       options?.signal?.throwIfAborted()
@@ -363,7 +387,7 @@ export default function StudioWorkspace() {
         return prev.map((a) => {
           if (a.id !== id) return a
           if (a.resultUrl !== a.originalUrl) URL.revokeObjectURL(a.resultUrl)
-          return { ...a, resultBlob: blob, resultUrl: url, width: dims.width, height: dims.height, undo:options?.undoing ? undefined : snapshotStep(a), ...update }
+          return { ...a, resultBlob: blob, resultUrl: url, width: dims.width, height: dims.height, undo:options?.undoing ? undefined : options?.undoSnapshot ?? snapshotStep(a), ...update }
         })
       })
     },
@@ -477,7 +501,7 @@ export default function StudioWorkspace() {
   )
 
   const runHalftone = useCallback(
-    async (asset: StudioAsset) => {
+    async (asset: StudioAsset, request?:AutoScreenRequest) => {
       if(abortHalftone.current) return
       const controller=new AbortController()
       abortHalftone.current=controller
@@ -486,39 +510,54 @@ export default function StudioWorkspace() {
       try {
         await yieldToPaint()
         controller.signal.throwIfAborted()
-        const ppi=asset.printPpi ?? 300
-        const svg=asset.svg ?? asset.halftoneSvg
-        // SVG decoding in a Worker is not supported by every browser.
-        // Use a proportional raster for an imported vector when necessary.
-        const input=svg && (halftoneMode==='shirt' || asset.resultBlob.type==='image/svg+xml')
-          ? await svgToPngBlob(svg,Math.max(asset.width,Math.round((widthFor(asset) ?? 0)*ppi/2.54)))
-          : asset.resultBlob
+        const settings=request?.settings ?? {color:fabric,lpi,angle:halftoneAngle,tolerance:inkLimit,
+          cleanBackground,pixelGrid,restoreInk,minimumDot:3}
+        const mode=request ? 'shirt' : halftoneMode
+        // Every adjustment starts with the same untouched pre-screen pixels.
+        // Never apply a second halftone to already screened dots.
+        let source=asset
+        if(asset.screen) {
+          const before=asset.screen.before
+          const dims=before.width && before.height ? {width:before.width,height:before.height} : await loadDims(before.resultBlob)
+          source={...asset,...before,...dims,previewBlob:before.previewBlob,resultBounds:before.resultBounds,screen:undefined,halftoneApplied:false,halftoneSvg:null}
+        }
+        const target={...asset,...request?.size}
+        const ppi=target.printPpi ?? 300
+        const svg=source.svg ?? source.halftoneSvg
+        const input=svg && (mode==='shirt' || source.resultBlob.type==='image/svg+xml')
+          ? await svgToPngBlob(svg,Math.max(source.width,Math.round((widthFor(target) ?? 0)*ppi/2.54)))
+          : source.resultBlob
         controller.signal.throwIfAborted()
-        const job:HalftoneJob=halftoneMode==='shirt' ? {
-          mode:'shirt',input,ppi,widthCm:widthFor(asset),
-          screen:{ color:fabric,lpi,angle:halftoneAngle,tolerance:inkLimit },
-          box:input===asset.resultBlob ? asset.resultBounds ?? (bounds?.blob===input ? bounds.box : undefined) : undefined
+        const job:HalftoneJob=mode==='shirt' ? {
+          mode:'shirt',input,ppi,widthCm:widthFor(target),screen:settings,
+          box:input===source.resultBlob ? source.resultBounds ?? (bounds?.blob===input ? bounds.box : undefined) : undefined
         } : {mode:'classic',input,options:{
-          invert,mode:halftoneMode,dotSize:halftoneDotSize,
-          spacing:Math.max(halftoneSpacing,getMinimumHalftoneSpacing(asset.width,asset.height)),
+          invert,mode,dotSize:halftoneDotSize,
+          spacing:Math.max(halftoneSpacing,getMinimumHalftoneSpacing(source.width,source.height)),
           angle:halftoneAngle,intensity:halftoneIntensity,color:halftoneColor,
         }}
         const result=await processHalftone(job,controller.signal,(progress,busy)=>patchAsset(asset.id,{progress,busy}))
         controller.signal.throwIfAborted()
         const box=result.box
         const shirt=job.mode==='shirt' && box
+        const originalStep=snapshotStep(source)
         await setResult(asset.id,result.blob,{
-          svg:null,vectorSource:null,vectorPathCount:null,halftoneSvg:result.svg,halftoneApplied:true,
+          ...request?.size,svg:null,vectorSource:null,vectorPathCount:null,halftoneSvg:result.svg,halftoneApplied:true,
           previewBlob:result.preview,resultBounds:result.outputBox,
           ...(shirt ? {
-            sourceWidth:asset.sourceWidth*box.widthPx/box.naturalWidthPx,cropped:true,solidAlpha:true,
-            screen:{color:fabric,cm:asset.printWidth,ppi,lpi,angle:halftoneAngle,tolerance:inkLimit,
-              before:snapshotStep(asset)},
+            sourceWidth:source.sourceWidth*box.widthPx/box.naturalWidthPx,cropped:true,solidAlpha:true,
+            screen:{...settings,cm:target.printWidth,ppi,before:originalStep},
           } : {}),
-        },{dims:result,signal:controller.signal})
+        },{dims:result,signal:controller.signal,undoSnapshot:shirt?originalStep:undefined})
         if(shirt) {setPreviewBackground('shirt');setCompare(false)}
-        toast({title:'Halftone pronto',description:shirt ? lpi+' LPI · '+halftoneAngle+'° · Use Voltar uma etapa para refazer.' : 'PNG transparente pronto. Use Voltar uma etapa para refazer.'})
+        toast({title:'Halftone pronto',description:shirt ? settings.lpi+' LPI · '+settings.angle+'° · PNG pronto para impressão.' : 'PNG transparente pronto.'})
       } catch (err) {
+        setAutoQueue([])
+        if(asset.screen) {
+          setFabric(asset.screen.color);setLpi(asset.screen.lpi);setHalftoneAngle(asset.screen.angle)
+          setInkLimit(asset.screen.tolerance);setCleanBackground(asset.screen.cleanBackground??false)
+          setPixelGrid(asset.screen.pixelGrid??false);setRestoreInk(asset.screen.restoreInk??0)
+        }
         if(controller.signal.aborted) {
           if(mountedRef.current) toast({title:'Halftone cancelado',description:'A arte anterior foi mantida.'})
         } else toast({ variant: 'destructive', title: 'Falha ao criar halftone', description: err instanceof Error ? err.message : 'Erro desconhecido.' })
@@ -530,8 +569,54 @@ export default function StudioWorkspace() {
         }
       }
     },
-    [bounds,fabric,lpi,inkLimit,invert, halftoneAngle, halftoneColor, halftoneDotSize, halftoneIntensity, halftoneMode, halftoneSpacing, patchAsset, setResult]
+    [bounds,fabric,lpi,inkLimit,cleanBackground,pixelGrid,restoreInk,invert, halftoneAngle, halftoneColor, halftoneDotSize, halftoneIntensity, halftoneMode, halftoneSpacing, patchAsset, setResult]
   )
+
+  const settings=useMemo<ShirtScreen>(()=>({color:fabric,lpi,angle:halftoneAngle,tolerance:inkLimit,
+    cleanBackground,pixelGrid,restoreInk,minimumDot:3}),[fabric,lpi,halftoneAngle,inkLimit,cleanBackground,pixelGrid,restoreInk])
+
+  // Auto-import keeps the source art intact and queues one worker at a time.
+  useEffect(()=>{
+    if(anyBusy || !autoQueue.length || abortHalftone.current) return
+    const asset=assets.find(a=>a.id===autoQueue[0])
+    setAutoQueue(queue=>queue.slice(1))
+    if(!asset) return
+    setSelectedId(asset.id)
+    setTool('Retícula')
+    void runHalftone(asset,{settings})
+  },[anyBusy,autoQueue,assets,settings,runHalftone])
+
+  // Debounce sliders and colour picker. The last visible output remains valid
+  // until its replacement has completed, even if the new job is cancelled.
+  useEffect(()=>{
+    if(!scheduled || anyBusy) return
+    const id=setTimeout(()=>{
+      const asset=sessionAssets.find(a=>a.id===scheduled.id)
+      setScheduled(undefined)
+      if(asset?.screen && selectedId===asset.id) void runHalftone(asset,scheduled.request)
+    },350)
+    return ()=>clearTimeout(id)
+  },[scheduled,anyBusy,runHalftone,selectedId])
+
+  function adjustScreen(change:Partial<ShirtScreen>) {
+    const next={...settings,...change}
+    if(change.color!==undefined) {setFabric(change.color);setPreviewBackground('shirt')}
+    if(change.lpi!==undefined) setLpi(change.lpi)
+    if(change.angle!==undefined) setHalftoneAngle(change.angle)
+    if(change.tolerance!==undefined) setInkLimit(change.tolerance)
+    if(change.cleanBackground!==undefined) setCleanBackground(change.cleanBackground)
+    if(change.restoreInk!==undefined) setRestoreInk(change.restoreInk)
+    if(change.pixelGrid!==undefined) setPixelGrid(change.pixelGrid)
+    if(selected?.screen) setScheduled(old=>({id:selected.id,request:{settings:next,size:old?.id===selected.id?old.request.size:undefined}}))
+  }
+
+  function adjustSize(change:Partial<ScreenSize>) {
+    if(!selected) return
+    if(selected.screen) {
+      setScheduled(old=>({id:selected.id,request:{settings,size:{...(old?.id===selected.id?old.request.size:undefined),...change}}}))
+    } else patchAsset(selected.id,change)
+  }
+
 
   async function downloadPng(asset: StudioAsset) {
     patchAsset(asset.id, { busy: 'Gerando PNG para impressão…', progress: null })
@@ -583,6 +668,7 @@ export default function StudioWorkspace() {
   }
 
   async function resetResult(asset: StudioAsset) {
+    setScheduled(undefined)
     const svg = asset.originalFile.type === 'image/svg+xml' ? await asset.originalFile.text() : null
     await setResult(asset.id, asset.originalFile, {
       svg, vectorSource: svg ? 'original' : null,
@@ -622,6 +708,7 @@ export default function StudioWorkspace() {
 
   const undoStep=useCallback(async()=>{
     if(!selected || !lastStep || anyBusy || retouch) return
+    setScheduled(undefined)
     patchAsset(selected.id,{busy:'Restaurando etapa anterior…',progress:null})
     try {
       const dims='width' in lastStep && 'height' in lastStep ? {width:Number(lastStep.width),height:Number(lastStep.height)} : undefined
@@ -685,7 +772,7 @@ export default function StudioWorkspace() {
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault()
     setDragOver(false)
-    if (e.dataTransfer.files.length) addFiles(Array.from(e.dataTransfer.files))
+    if (e.dataTransfer.files.length) addFiles(Array.from(e.dataTransfer.files),undefined,tool==='Retícula')
   }
 
   const sourcePixels = selected && currentBox && !currentBox.empty && !currentBox.scanFailed
@@ -743,9 +830,11 @@ export default function StudioWorkspace() {
             <div className="glow-primary flex h-10 w-10 items-center justify-center rounded-xl bg-primary/15 text-primary">
               <Upload className="h-5 w-5" />
             </div>
-            <span className="text-sm font-medium">Adicionar artes</span>
+            <span className="text-sm font-medium">{tool==='Retícula'?'Adicionar arte para halftone':'Adicionar artes'}</span>
             <span className="text-[11px] text-muted-foreground">PNG, JPG, WebP ou SVG</span>
           </button>
+          <Button className="mt-2 w-full glow-primary" size="sm" disabled={adjustmentDisabled}
+            onClick={()=>autoInputRef.current?.click()}><CircleDot size={16}/> Importar com halftone</Button>
           <Button className="mt-2 w-full" size="sm" variant="outline" disabled={adjustmentDisabled} onClick={()=>setEditing({layer:newLayer()})}>
             <Type size={16}/> Criar só texto
           </Button>
@@ -755,8 +844,10 @@ export default function StudioWorkspace() {
             accept="image/png,image/jpeg,image/webp,image/svg+xml"
             multiple
             className="hidden"
-            onChange={(e) => { if (e.target.files) addFiles(Array.from(e.target.files)); e.target.value = '' }}
+            onChange={(e) => { if (e.target.files) addFiles(Array.from(e.target.files),undefined,tool==='Retícula'); e.target.value = '' }}
           />
+          <input ref={autoInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" multiple className="hidden"
+            aria-label="Importar arte com halftone automático" onChange={e=>{if(e.target.files) void addFiles(Array.from(e.target.files),undefined,true);e.target.value=''}}/>
         </div>
 
         <div className="flex items-center justify-between px-4 pb-2">
@@ -831,7 +922,7 @@ export default function StudioWorkspace() {
               <Layers3 className="h-4 w-4" />
               Tirar fundo de todas
             </Button>
-            <Button className="glow-primary w-full" disabled={adjustmentDisabled} onClick={() => sendToSheet(assets)}>
+            <Button className="glow-primary w-full" disabled={adjustmentDisabled || !!scheduled} onClick={() => sendToSheet(assets)}>
               <SendHorizonal className="h-4 w-4" />
               Enviar todas pra folha
             </Button>
@@ -992,23 +1083,26 @@ export default function StudioWorkspace() {
               <div className="fbs-tool-card space-y-2 rounded-2xl border bg-card/70 p-3 shadow-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   {(['A4','A3'] as const).map(size=><button key={size} type="button"
-                    disabled={adjustmentDisabled || !frame || !!selected.screen}
+                    disabled={adjustmentDisabled || !frame}
                     aria-pressed={!!selected.fitPaper && selected.paper===size}
                     className="rounded-lg border px-3 py-1 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-                    onClick={()=>currentBox && patchAsset(selected.id,{paper:size,showFrame:selected.showFrame ?? true,fitPaper:true,
+                    onClick={()=>currentBox && adjustSize({paper:size,showFrame:selected.showFrame ?? true,fitPaper:true,
                       printWidth:String(frameSize(size,currentBox).fit)})}>{size}</button>)}
                   <label className="text-xs"><input type="checkbox" checked={!!selected.showFrame}
                     onChange={e=>{setShowOriginal(false);setCompare(false);patchAsset(selected.id,{showFrame:e.target.checked})}}/> Mostrar quadro</label>
                 </div>
                 {frame && selected.showFrame && <p className="text-xs">{paper} · {frame.w} × {frame.h} cm · somente na tela
                   {frameWidth>frame.fit+.001 && <strong> · Excede o quadro</strong>}</p>}
-                {selected.screen && <p className="text-xs">Para mudar o tamanho ou a cor, volte uma etapa antes de refazer os pontos.</p>}
+                {selected.screen && <p className="text-xs">Altere a medida ou a cor. A retícula será recalculada a partir da arte anterior.</p>}
                 <div className="grid grid-cols-2 gap-2">
                   <label className="flex flex-col gap-1 text-xs">Largura final (cm)
-                    <input className="rounded border bg-background p-1.5" inputMode="decimal" disabled={adjustmentDisabled || !!selected.screen} value={printWidth} onChange={event => patchAsset(selected.id, { fitPaper:false, printWidth: event.target.value })} placeholder="Automática" />
+                    {selected.screen ? <input key={selected.id+printWidth} className="rounded border bg-background p-1.5" inputMode="decimal" disabled={adjustmentDisabled} defaultValue={printWidth}
+                      onBlur={event=>{const value=event.target.value.trim();if(value!==printWidth && Number(value.replace(',','.'))>0) adjustSize({fitPaper:false,printWidth:value});else event.target.value=printWidth}}
+                      onKeyDown={event=>{if(event.key==='Enter') event.currentTarget.blur()}} placeholder="Automática" /> :
+                    <input className="rounded border bg-background p-1.5" inputMode="decimal" disabled={adjustmentDisabled} value={printWidth} onChange={event=>adjustSize({fitPaper:false,printWidth:event.target.value})} placeholder="Automática" />}
                   </label>
                   <label className="flex flex-col gap-1 text-xs">Saída PNG
-                    <select className="rounded border bg-background p-1.5" disabled={adjustmentDisabled || !!selected.screen} value={printPpi} onChange={event => patchAsset(selected.id, { printPpi: Number(event.target.value) })}>
+                    <select className="rounded border bg-background p-1.5" disabled={adjustmentDisabled} value={printPpi} onChange={event => adjustSize({printPpi:Number(event.target.value)})}>
                       <option value={300}>300 PPI</option><option value={600}>600 PPI</option>
                     </select>
                   </label>
@@ -1018,7 +1112,7 @@ export default function StudioWorkspace() {
                 </p>}
                 <div className="flex flex-wrap gap-1">
                   {[['Manga', 8], ['Peito', 9], ['Costas', 28]].map(([label, cm]) =>
-                    <button key={cm} type="button" disabled={adjustmentDisabled || !!selected.screen} onClick={() => patchAsset(selected.id, { fitPaper:false,printWidth: String(cm),
+                    <button key={cm} type="button" disabled={adjustmentDisabled} onClick={() => adjustSize({fitPaper:false,printWidth: String(cm),
                         placement: cm === 28 ? 'back' : cm === 8 ? selected.placement === 'right' ? 'right' : 'left' : 'front' })}
                       className="rounded-md border px-2 py-1 text-[11px] hover:border-primary">{label} {cm} cm</button>)}
                 </div>
@@ -1170,7 +1264,7 @@ export default function StudioWorkspace() {
                   <CircleDot className="h-4 w-4 text-primary" /> Halftone
                 </div>
                 <p className="mb-3 text-[11px] leading-relaxed text-muted-foreground">
-                  Escolha a cor da camiseta para abrir a tinta correspondente. Os pontos mantêm as cores da arte.
+                  Importe e obtenha a retícula automaticamente. Ajuste a cor da camiseta quando precisar.
                 </p>
                 <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
                   {(['shirt','mono', 'cmyk'] as const).map((mode) => (
@@ -1190,18 +1284,27 @@ export default function StudioWorkspace() {
                 </div>
                 {halftoneMode==='shirt' ? <div className="grid gap-2 text-xs">
                   <label className="flex items-center justify-between">Cor da camiseta
-                    <input type="color" aria-label="Cor da camiseta" value={fabric} disabled={adjustmentDisabled || !!selected.halftoneApplied}
-                      onChange={e=>{setFabric(e.target.value);setPreviewBackground('shirt')}}/>
+                    <input type="color" aria-label="Cor da camiseta" value={fabric} disabled={adjustmentDisabled}
+                      onChange={e=>adjustScreen({color:e.target.value})}/>
                   </label>
                   <div className="flex items-center gap-2">
                     {[['Preta','#000000'],['Branca','#ffffff'],['Marinho','#11223c'],['Marrom','#633e2d'],['Off-white','#eee4ce'],['Vermelha','#c61927']].map(([name,color])=>
-                      <button type="button" key={color} aria-label={name} title={name} aria-pressed={fabric===color} disabled={adjustmentDisabled || !!selected.halftoneApplied}
+                      <button type="button" key={color} aria-label={name} title={name} aria-pressed={fabric===color} disabled={adjustmentDisabled}
                         className="h-6 w-6 rounded-full border aria-pressed:ring-2 aria-pressed:ring-primary" style={{background:color}}
-                        onClick={()=>{setFabric(color);setPreviewBackground('shirt')}}/>)}
+                        onClick={()=>adjustScreen({color})}/>)}
                     <span>{fabric}</span>
                   </div>
-                  <RangeControl id="ink-limit" label="Tolerância" min={0} max={90} value={inkLimit} onChange={setInkLimit} disabled={adjustmentDisabled || !!selected.halftoneApplied}/>
-                  <RangeControl id="frequency" label="Frequência" min={15} max={60} value={lpi} suffix=" LPI" onChange={setLpi} disabled={adjustmentDisabled || !!selected.halftoneApplied}/>
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={cleanBackground} disabled={adjustmentDisabled} onChange={e=>adjustScreen({cleanBackground:e.target.checked})}/> Limpeza automática de fundo sólido</label>
+                  <RangeControl id="ink-limit" label="Tolerância" min={1} max={40} value={Math.round(inkLimit*100/255)} suffix="%" onChange={v=>adjustScreen({tolerance:Math.round(v*255/100)})} disabled={adjustmentDisabled}/>
+                  <RangeControl id="frequency" label="Frequência" min={15} max={65} value={lpi} suffix=" LPI" onChange={v=>adjustScreen({lpi:v})} disabled={adjustmentDisabled}/>
+                  <details className="rounded-lg border p-2"><summary className="cursor-pointer font-medium">Ajustes avançados</summary>
+                    <div className="mt-2 space-y-2">
+                      <RangeControl id="ink-recovery" label="Restaurar cor da tinta" min={0} max={100} value={restoreInk} suffix="%" onChange={v=>adjustScreen({restoreInk:v})} disabled={adjustmentDisabled}/>
+                      <label className="flex items-center gap-2"><input type="checkbox" checked={pixelGrid} disabled={adjustmentDisabled} onChange={e=>adjustScreen({pixelGrid:e.target.checked})}/> Grade de pixels (retícula fotográfica)</label>
+                      <Button size="sm" variant="outline" disabled={adjustmentDisabled} onClick={()=>adjustScreen(DEFAULT_SHIRT_SCREEN)}>Restaurar parâmetros padrão</Button>
+                    </div>
+                  </details>
+                  <span className="text-[11px] text-muted-foreground">Ponto redondo · {screenGeometry(settings,printPpi).lpi.toFixed(2)} LPI · {screenGeometry(settings,printPpi).angle.toFixed(2)}° efetivos</span>
                 </div> : <div className="space-y-2.5">
                   <RangeControl id="halftone-dot" label="Tamanho do ponto" value={Math.min(halftoneDotSize, spacing)} min={2} max={Math.min(48, spacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneDotSize} />
                   <RangeControl id="halftone-spacing" label="Espaçamento" value={spacing} min={minSpacing} max={Math.max(64, minSpacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneSpacing} />
@@ -1210,12 +1313,12 @@ export default function StudioWorkspace() {
                 <div className="mt-3">
                   <span className="mb-1.5 block text-[11px] font-medium text-muted-foreground">Ângulo da retícula</span>
                   <div className="grid grid-cols-5 gap-1">
-                    {[0, 15, 30, 45, 60, 75, 90].map((angle) => (
+                    {[0, 15, 22.5, 30, 45, 60, 75, 90].map((angle) => (
                       <button
                         key={angle}
                         type="button"
-                        disabled={adjustmentDisabled || !!screen}
-                        onClick={() => setHalftoneAngle(angle)}
+                        disabled={adjustmentDisabled}
+                        onClick={() => halftoneMode==='shirt'?adjustScreen({angle}):setHalftoneAngle(angle)}
                         className={cn(
                           'rounded-md border px-1 py-1 text-[10px] font-semibold tabular-nums transition-colors',
                           halftoneAngle === angle ? 'border-primary bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted/50'
@@ -1245,9 +1348,10 @@ export default function StudioWorkspace() {
                   </p>
                 )}
 
-                <Button className="mt-3 w-full" variant="secondary" disabled={adjustmentDisabled || selected.halftoneApplied} onClick={() => runHalftone(selected)}>
+                <Button className="mt-3 w-full" variant="secondary" disabled={adjustmentDisabled || selected.halftoneApplied} onClick={() => void runHalftone(selected)}>
                   <CircleDot className="h-4 w-4" /> {selected.halftoneApplied ? 'Halftone concluído' : 'Criar halftone'}
                 </Button>
+                {scheduled && <p role="status" className="mt-2 text-xs text-primary">Atualizando retícula…</p>}
                 {processingHalftone && <Button className="mt-2 w-full" variant="outline" onClick={()=>abortHalftone.current?.abort()}>Interromper processamento</Button>}
                 {selected.halftoneApplied && lastStep && <Button className="mt-2 w-full border-primary/60" variant="outline" disabled={adjustmentDisabled} onClick={()=>void undoStep()}>
                   <Undo2 size={16}/> Desfazer halftone
@@ -1261,7 +1365,7 @@ export default function StudioWorkspace() {
                   onChange={e => patchAsset(selected.id, { solidAlpha: e.target.checked })} /> PNG sem semitransparências</label>
                 {selected.solidAlpha && <p className="text-[11px] text-muted-foreground">Só no download PNG. Opacidade abaixo de 50% vira transparente, o restante fica sólido.</p>}
                 <div className={cn("grid gap-2", selected.svg && "grid-cols-2")}>
-                  <Button variant="outline" size="sm" disabled={adjustmentDisabled} onClick={() => void downloadPng(selected)}>
+                  <Button variant="outline" size="sm" disabled={adjustmentDisabled || !!scheduled} onClick={() => void downloadPng(selected)}>
                     <Download className="h-4 w-4" /> Baixar PNG
                   </Button>
                   {selected.svg && <Button variant="outline" size="sm" disabled={adjustmentDisabled} onClick={() => selected.svg && downloadText(selected.svg, vectorFilename(selected))} title={selected.svg ? 'Baixar SVG vetorial para o Corel' : 'Vetorize primeiro para habilitar o SVG'}>
@@ -1287,7 +1391,7 @@ export default function StudioWorkspace() {
                     toast({ title: 'Confira a largura da arte', description: String(error), variant: 'destructive' })
                   }
                 }}><Shirt className="h-4 w-4" /> Usar no mockup</Button>
-                <Button className="glow-primary w-full" disabled={adjustmentDisabled} onClick={() => sendToSheet([selected])}>
+                <Button className="glow-primary w-full" disabled={adjustmentDisabled || !!scheduled} onClick={() => sendToSheet([selected])}>
                   <SendHorizonal className="h-4 w-4" /> Usar na folha
                 </Button>
               </div>

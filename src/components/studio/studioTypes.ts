@@ -1,3 +1,4 @@
+import type { ShirtScreen } from "@/lib/imageTools/shirtScreen"
 import type { ContentBox } from "@/lib/trimImage"
 import type { TextLayer } from "./textPath"
 import type { View } from '../mockup/garments'
@@ -18,9 +19,9 @@ export interface StudioAsset {
   paper?: "A4" | "A3"
   showFrame?: boolean
   fitPaper?: boolean
-  screen?: {
-    color:string; cm?:string; ppi:number; lpi:number; angle:number; tolerance:number
-    before: Pick<StudioAsset,'resultBlob'|'textLayer'|'sourceWidth'|'cropped'|'solidAlpha'|'svg'|'vectorSource'|'vectorPathCount'>
+  screen?: ShirtScreen & {
+    cm?:string; ppi:number
+    before: Pick<StudioAsset,'resultBlob'|'textLayer'|'sourceWidth'|'cropped'|'solidAlpha'|'svg'|'vectorSource'|'vectorPathCount'> & Partial<Pick<StudioAsset,'width'|'height'|'previewBlob'|'resultBounds'>>
   }
   printWidth?: string
   printPpi?: number

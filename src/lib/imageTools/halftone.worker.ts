@@ -3,6 +3,7 @@ import type { ContentBox } from '../trimImage'
 import { printSize } from './printPng'
 import { createHalftone } from './halftone'
 import { screenStrip } from './shirtScreen'
+import { cutout } from './cutout'
 import type { HalftoneJob, HalftoneOutput } from './halftoneJob'
 
 const report=(progress:number,stage:string)=>self.postMessage({progress,stage})
@@ -32,19 +33,54 @@ function contentBox(image:ImageBitmap,notify=true):ContentBox {
   } finally {canvas.width=canvas.height=0}
 }
 
+// Detect a solid outer backdrop conservatively. Preserve enclosed areas of
+// that colour and leave non-uniform/transparent backgrounds alone.
+function backgroundMask(image:ImageBitmap,tolerance:number) {
+  const factor=Math.min(1,1800/Math.max(image.width,image.height))
+  const mask=new OffscreenCanvas(Math.max(1,Math.round(image.width*factor)),Math.max(1,Math.round(image.height*factor)))
+  const ctx=mask.getContext('2d',{willReadFrequently:true})!
+  ctx.drawImage(image,0,0,mask.width,mask.height)
+  const pixels=ctx.getImageData(0,0,mask.width,mask.height)
+  const {data,width:w,height:h}=pixels
+  const corners=[0,w-1,(h-1)*w,w*h-1].map(i=>i*4)
+  const first=corners[0]
+  if(corners.some(i=>data[i+3]<245||[0,1,2].some(c=>Math.abs(data[i+c]-data[first+c])>12))) {
+    mask.width=mask.height=0
+    return undefined
+  }
+  const rgb=[data[first],data[first+1],data[first+2]]
+  const original=new Uint8Array(w*h)
+  for(let i=0;i<original.length;i++) original[i]=data[i*4+3]
+  try {cutout(pixels,{tolerance:Math.min(18,tolerance),holes:false,shadows:false})}
+  catch {mask.width=mask.height=0;return undefined}
+  // Mask only the background removed by flood fill; original transparency
+  // is already present in the source and must not get multiplied twice.
+  for(let i=0;i<original.length;i++) {
+    const k=i*4
+    data[k+3]=original[i] && !data[k+3] ? 0 : 255
+  }
+  ctx.putImageData(pixels,0,0)
+  return {canvas:mask,rgb,tolerance:Math.min(18,tolerance)}
+}
+
 async function shirt(job:Extract<HalftoneJob,{mode:'shirt'}>):Promise<HalftoneOutput> {
   report(.02,'Abrindo a arte…')
   const image=await createImageBitmap(job.input)
   const canvas=new OffscreenCanvas(1,1)
   const preview=new OffscreenCanvas(1,1)
+  let mask:ReturnType<typeof backgroundMask>
+  const maskStrip=new OffscreenCanvas(1,1)
   try {
     const box=job.box && !job.box.scanFailed && !job.box.empty && job.box.naturalWidthPx===image.width && job.box.naturalHeightPx===image.height ? job.box : contentBox(image)
     const {width,height}=printSize(box,job.ppi,job.widthCm)
+    if(job.screen.cleanBackground) {report(.12,"Identificando fundo sólido…");mask=backgroundMask(image,job.screen.tolerance)}
     // The result can be 70+ MP (A3 at 600 PPI). Keep only a strip and a
     // small preview in memory, never an additional full-resolution canvas.
     canvas.width=width
     canvas.height=Math.min(128,height)
     const ctx=canvas.getContext('2d',{willReadFrequently:true})!
+    if(mask) {maskStrip.width=width;maskStrip.height=canvas.height}
+    const maskCtx=mask ? maskStrip.getContext('2d',{willReadFrequently:true})! : undefined
     ctx.imageSmoothingQuality='high'
     const scale=Math.min(1,2400/Math.max(width,height))
     preview.width=Math.max(1,Math.round(width*scale))
@@ -57,6 +93,18 @@ async function shirt(job:Extract<HalftoneJob,{mode:'shirt'}>):Promise<HalftoneOu
         ctx.clearRect(0,0,width,rows)
         ctx.drawImage(image,box.xPx,box.yPx,box.widthPx,box.heightPx,0,-top,width,height)
         const pixels=ctx.getImageData(0,0,width,rows)
+        if(mask && maskCtx) {
+          const m=mask.canvas
+          maskCtx.clearRect(0,0,width,rows)
+          maskCtx.drawImage(m,box.xPx*m.width/image.width,box.yPx*m.height/image.height,box.widthPx*m.width/image.width,box.heightPx*m.height/image.height,0,-top,width,height)
+          const coverage=maskCtx.getImageData(0,0,width,rows).data
+          const [r,g,b]=mask.rgb
+          const data=pixels.data
+          // Full-resolution colour check protects tiny foreground lines even
+          // when the low-memory connectivity mask has been downsampled.
+          for(let k=0;k<data.length;k+=4) if(coverage[k+3]<128 &&
+            Math.max(Math.abs(data[k]-r),Math.abs(data[k+1]-g),Math.abs(data[k+2]-b))<=mask.tolerance) data[k+3]=0
+        }
         screenStrip(pixels.data,width,top,job.ppi,job.screen)
         for(let i=3;i<pixels.data.length;i+=4) {
           if(pixels.data[i]) visible=true
@@ -77,6 +125,8 @@ async function shirt(job:Extract<HalftoneJob,{mode:'shirt'}>):Promise<HalftoneOu
     return {blob,preview:await preview.convertToBlob({type:'image/png'}),width,height,box,svg:null,dotCount:0,capped:false}
   } finally {
     image.close()
+    if(mask) mask.canvas.width=mask.canvas.height=0
+    maskStrip.width=maskStrip.height=0
     canvas.width=canvas.height=0
     preview.width=preview.height=0
   }
