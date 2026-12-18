@@ -1,0 +1,137 @@
+import { useState } from 'react'
+import { Check, Download, Eye, Loader2, SendHorizonal, Shirt, SlidersHorizontal, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import type { StudioAsset } from './studioTypes'
+
+const colors = [
+  ['Preta','#000000'], ['Branca','#ffffff'], ['Marinho','#11223c'],
+  ['Marrom','#633e2d'], ['Off-white','#eee4ce'], ['Vermelha','#c61927'],
+]
+const cm = (v:number) => v.toLocaleString('pt-BR',{maximumFractionDigits:2})
+
+type Props = {
+  asset: StudioAsset | null
+  assets: StudioAsset[]
+  disabled: boolean
+  updating: boolean
+  color: string
+  chooseColor: (color:string)=>void
+  chooseSize: (size:number|'A4'|'A3')=>void
+  openFile: ()=>void
+  manual: ()=>void
+  text: ()=>void
+  select: (id:string)=>void
+  remove: ()=>void
+  cancel: ()=>void
+  undo: ()=>void
+  retry: ()=>void
+  download: ()=>void
+  sheet: ()=>void
+  advanced: ()=>void
+  editOriginal: ()=>void
+  restore?: ()=>void
+  storageError: boolean
+  onDrop: (event:React.DragEvent)=>void
+}
+
+export function QuickPrint(p:Props) {
+  const a=p.asset
+  const [original,setOriginal]=useState(false)
+  const [zoom,setZoom]=useState(false)
+  const [drag,setDrag]=useState(false)
+  const name=colors.find(([,value])=>value===p.color)?.[0] ?? p.color
+  const width=Number(a?.printWidth?.replace(',','.'))
+  const pending=p.disabled || p.updating
+  const swatches=<fieldset disabled={p.disabled} className="min-w-0 space-y-3">
+    <legend className="flex items-center gap-2 text-sm font-semibold"><Shirt size={17}/>Camiseta <span className="font-normal text-muted-foreground">{name}</span></legend>
+    <div className="flex flex-wrap items-center gap-2.5">
+      {colors.map(([label,value])=><button type="button" key={value} aria-label={label} title={label}
+        aria-pressed={value===p.color} style={{background:value}} onClick={()=>{setOriginal(false);p.chooseColor(value)}}
+        className="grid h-8 w-8 place-items-center rounded-full border border-slate-400/50 ring-offset-2 ring-offset-card aria-pressed:ring-2 aria-pressed:ring-primary">
+        {value===p.color && <Check size={17} color={['#ffffff','#eee4ce'].includes(value)?'#111':'white'}/>}
+      </button>)}
+      <label title="Outra cor" className="relative grid h-8 w-8 cursor-pointer place-items-center overflow-hidden rounded-full border" style={{background:'conic-gradient(#ef4444,#facc15,#22c55e,#06b6d4,#6366f1,#ec4899,#ef4444)'}}>
+        <span className="grid h-5 w-5 place-content-center rounded-full bg-card">+</span>
+        <input aria-label="Cor da camiseta" type="color" value={p.color} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          onChange={e=>{setOriginal(false);p.chooseColor(e.target.value)}}/>
+      </label>
+    </div>
+  </fieldset>
+  return <main className={cn('h-full overflow-y-auto p-3 md:p-5',drag && 'ring-2 ring-inset ring-primary')}
+    onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDrag(false)}}
+    onDrop={e=>{setDrag(false);if(pending) e.preventDefault();else p.onDrop(e)}}>
+    {p.storageError && <p role="alert">Não foi possível salvar neste navegador. Baixe o PNG antes de fechar.</p>}
+    {p.restore && <Button variant="outline" size="sm" onClick={p.restore}>Desfazer exclusão</Button>}
+    {!a ? <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center gap-5 py-4">
+      <div className="text-center">
+        <h1 className="text-2xl font-bold sm:text-3xl">Halftone automático</h1>
+        <p className="mt-2 text-sm text-muted-foreground">Envie a arte para ver a estampa na cor da camiseta.</p>
+      </div>
+      <button className={cn('fbs-upload-zone flex w-full flex-col items-center gap-3 rounded-3xl border-2 border-dashed px-5 py-10 sm:py-14',drag && 'ring-2 ring-primary')} disabled={pending} onClick={p.openFile}>
+        <span className="grid h-14 w-14 place-items-center rounded-2xl bg-primary/10 text-primary"><Upload size={28}/></span>
+        <span className="rounded-xl bg-primary px-7 py-3 font-semibold text-primary-foreground">Escolher imagem</span>
+        <span className="text-sm">ou arraste a arte aqui</span>
+        <span className="text-xs text-muted-foreground">PNG, JPG, WebP ou SVG · até 20 MB por arquivo</span>
+      </button>
+      <div className="mx-auto rounded-2xl border bg-card p-4">{swatches}</div>
+      <div className="flex flex-wrap justify-center gap-2">
+        <Button variant="ghost" size="sm" disabled={pending} onClick={p.manual}>Abrir sem halftone</Button>
+        <Button variant="ghost" size="sm" disabled={pending} onClick={p.text}><Type/>Criar só texto</Button>
+      </div>
+    </div> : <div className="mx-auto flex h-full max-w-[1540px] flex-col gap-3">
+      <header className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" disabled={pending} onClick={p.openFile}><Upload/>Nova imagem</Button>
+        {p.assets.length>1 ? <select className="min-w-0 max-w-[50%] flex-1 truncate rounded-lg border bg-card p-2 text-sm" value={a.id} disabled={pending}
+          aria-label="Arte atual" onChange={e=>p.select(e.target.value)}>{p.assets.map((item,i)=><option key={item.id} value={item.id}>{i+1} · {item.name}</option>)}</select>
+          : <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{a.name}</h2>}
+        <Button size="icon" variant="ghost" disabled={pending} aria-label="Remover arte" onClick={p.remove}><Trash2/></Button>
+      </header>
+      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_350px] lg:pb-1">
+        <section className="fbs-preview-panel flex min-h-[32vh] min-w-0 flex-col overflow-hidden rounded-2xl border bg-card lg:min-h-[440px]">
+          <div className="flex flex-wrap items-center justify-between gap-1 p-2">
+            <Button size="sm" variant="ghost" aria-pressed={original} disabled={pending || !a.screen} onClick={()=>setOriginal(!original)}><Eye/>{original?'Ver resultado':'Ver original'}</Button>
+            <Button size="sm" variant="ghost" onClick={()=>setZoom(!zoom)}>{zoom?<ZoomOut/>:<ZoomIn/>}{zoom?'Enquadrar':'Ampliar'}</Button>
+            {a.screen && <Button size="sm" variant="ghost" disabled={pending} onClick={p.undo}><Undo2/>Desfazer halftone</Button>}
+          </div>
+          <div className="relative min-h-0 flex-1">
+            <div className="absolute inset-0 overflow-auto" style={{background:original || !a.screen?'#888':a.screen.color}}>
+              <img className={zoom?'w-[210%] max-w-none':'h-full w-full object-contain p-4'} src={original?a.originalUrl:a.resultUrl} alt={a.name}/>
+            </div>
+            {pending && <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background/85 text-sm">
+              <Loader2 className="animate-spin text-primary"/>{a.busy || 'Preparando a estampa…'}
+              {a.progress!=null && <progress className="max-w-[65%] accent-primary" value={a.progress} max="1"/>}
+              {a.busy && <Button size="sm" variant="outline" onClick={p.cancel}>Cancelar halftone</Button>}
+            </div>}
+          </div>
+        </section>
+        <aside className="flex flex-col gap-5 rounded-2xl border bg-card p-4 lg:overflow-y-auto">
+          {swatches}
+          {a.screen && <div className="space-y-2 border-t pt-4">
+            <h2 className="text-sm font-semibold">Tamanho da estampa</h2>
+            <div className="grid grid-cols-2 gap-2">{([28,9,'A4','A3'] as const).map(size=>
+              <button key={size} disabled={p.disabled} className="rounded-lg border px-2 py-2 text-sm font-medium aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                aria-pressed={typeof size==='number' ? !a.fitPaper && width===size : !!a.fitPaper && a.paper===size}
+                onClick={()=>{setOriginal(false);p.chooseSize(size)}}>{size===28?'Costas 28 cm':size===9?'Peito 9 cm':size}</button>)}</div>
+            <p className="text-sm">{cm(width)} × {cm(width*a.height/a.width)} cm · {a.printPpi} DPI</p>
+            {!a.screen.before.svg && a.sourceWidth*2.54/width<150 && <p className="text-xs text-amber-700 dark:text-amber-300">A imagem pode ficar pixelada. Confira em “Ampliar” ou escolha um tamanho menor.</p>}
+          </div>}
+          {a.quickError && !pending && <p role="alert" className="rounded-lg border border-amber-500/50 p-3 text-sm">{a.quickError}{a.screen && ' O PNG mantém a última versão exibida.'}</p>}
+          <div className="space-y-2">
+            {a.screen ? <>
+              <Button className="h-12 w-full text-base" disabled={pending} onClick={p.download}><Download/>Baixar PNG para impressão</Button>
+              <Button className="w-full" variant="outline" disabled={pending} onClick={p.sheet}><SendHorizonal/>Usar na folha</Button>
+              <p className="text-center text-xs text-muted-foreground">A cor da camiseta fica transparente no PNG.</p>
+            </> : !pending && <>
+              <Button className="w-full" onClick={p.retry}>Aplicar halftone</Button>
+              <Button className="w-full" variant="outline" onClick={p.editOriginal}>Abrir sem halftone</Button>
+            </>}
+          </div>
+          <button className="flex items-center justify-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground" disabled={pending} onClick={p.advanced}>
+            <SlidersHorizontal size={16}/>Mais ajustes
+          </button>
+        </aside>
+      </div>
+    </div>}
+  </main>
+}

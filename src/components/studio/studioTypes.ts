@@ -13,6 +13,8 @@ export interface StudioAsset {
   /** Object URL of the untouched upload (kept for the before/after view). */
   originalUrl: string
   originalFile: File
+  quick?: boolean
+  quickError?: string
   originalWidth: number
   sourceWidth: number
   textLayer?: TextLayer

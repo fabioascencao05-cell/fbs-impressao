@@ -8,7 +8,7 @@ import type { HalftoneJob, HalftoneOutput } from './halftoneJob'
 
 const report=(progress:number,stage:string)=>self.postMessage({progress,stage})
 
-function contentBox(image:ImageBitmap,notify=true):ContentBox {
+function contentBox(image:ImageBitmap,notify=true,mask?:ReturnType<typeof backgroundMask>):ContentBox {
   const w=image.width,h=image.height
   const canvas=new OffscreenCanvas(1024,1024)
   const ctx=canvas.getContext('2d',{willReadFrequently:true})!
@@ -21,7 +21,17 @@ function contentBox(image:ImageBitmap,notify=true):ContentBox {
         ctx.drawImage(image,left,top,tw,th,0,0,tw,th)
         const data=ctx.getImageData(0,0,tw,th).data
         for(let y=0;y<th;y++) for(let x=0;x<tw;x++) {
-          if(!data[(y*tw+x)*4+3]) continue
+          const k=(y*tw+x)*4
+          if(!data[k+3]) continue
+          // Measure the foreground at native resolution BEFORE resizing. The
+          // colour of the shirt must never change the scale of the artwork.
+          if(mask) {
+            const mx=Math.floor((left+x+.5)*mask.canvas.width/w)
+            const my=Math.floor((top+y+.5)*mask.canvas.height/h)
+            if(mask.removed[my*mask.canvas.width+mx] &&
+              Math.max(Math.abs(data[k]-mask.rgb[0]),Math.abs(data[k+1]-mask.rgb[1]),
+                Math.abs(data[k+2]-mask.rgb[2]))<=mask.tolerance) continue
+          }
           minX=Math.min(minX,left+x);maxX=Math.max(maxX,left+x)
           minY=Math.min(minY,top+y);maxY=Math.max(maxY,top+y)
         }
@@ -57,10 +67,11 @@ function backgroundMask(image:ImageBitmap,tolerance:number) {
   // is already present in the source and must not get multiplied twice.
   for(let i=0;i<original.length;i++) {
     const k=i*4
-    data[k+3]=original[i] && !data[k+3] ? 0 : 255
+    original[i]=original[i] && !data[k+3] ? 1 : 0
+    data[k+3]=original[i] ? 0 : 255
   }
   ctx.putImageData(pixels,0,0)
-  return {canvas:mask,rgb,tolerance:Math.min(18,tolerance)}
+  return {canvas:mask,removed:original,rgb,tolerance:Math.min(18,tolerance)}
 }
 
 async function shirt(job:Extract<HalftoneJob,{mode:'shirt'}>):Promise<HalftoneOutput> {
@@ -71,9 +82,11 @@ async function shirt(job:Extract<HalftoneJob,{mode:'shirt'}>):Promise<HalftoneOu
   let mask:ReturnType<typeof backgroundMask>
   const maskStrip=new OffscreenCanvas(1,1)
   try {
-    const box=job.box && !job.box.scanFailed && !job.box.empty && job.box.naturalWidthPx===image.width && job.box.naturalHeightPx===image.height ? job.box : contentBox(image)
+    if(job.screen.cleanBackground) {report(.03,"Identificando fundo sólido…");mask=backgroundMask(image,job.screen.tolerance)}
+    const trimMask=job.trimBackdrop ? mask : undefined
+    const box=!trimMask && job.box && !job.box.scanFailed && !job.box.empty && job.box.naturalWidthPx===image.width && job.box.naturalHeightPx===image.height
+      ? job.box : contentBox(image,true,trimMask)
     const {width,height}=printSize(box,job.ppi,job.widthCm)
-    if(job.screen.cleanBackground) {report(.12,"Identificando fundo sólido…");mask=backgroundMask(image,job.screen.tolerance)}
     // The result can be 70+ MP (A3 at 600 PPI). Keep only a strip and a
     // small preview in memory, never an additional full-resolution canvas.
     canvas.width=width
@@ -118,7 +131,7 @@ async function shirt(job:Extract<HalftoneJob,{mode:'shirt'}>):Promise<HalftoneOu
         yield {rgba:pixels.data,rows}
         report(.13+.84*(top+rows)/height,'Criando retícula…')
       }
-      if(!visible) throw new Error('A retícula ficou vazia. Escolha outra cor de camiseta ou reduza a tolerância.')
+      if(!visible) throw new Error('A estampa sumiu nessa cor de camiseta. Escolha outra cor ou abra a arte sem halftone.')
     }
     const blob=await encodeRgbaPng(width,height,job.ppi,strips())
     report(.99,'Finalizando a prévia…')

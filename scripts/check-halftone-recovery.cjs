@@ -22,7 +22,7 @@ async function run() {
       ctx.fillStyle='#11223c';ctx.fillRect(200,400,300,700)
       return c.toDataURL().split(',')[1]
     }),'base64')
-    await page.locator('input[type=file]').first().setInputFiles({name:'A3.png',mimeType:'image/png',buffer})
+    await page.getByLabel('Importar sem halftone').setInputFiles({name:'A3.png',mimeType:'image/png',buffer})
     await button('A3').click()
     await button('Fundo').click()
     await button('Tirar o fundo').click()

@@ -11,7 +11,6 @@ import {
   Loader2,
   Eye,
   X,
-  ImagePlus,
   CheckCircle2,
   Layers3,
   WandSparkles,
@@ -36,6 +35,7 @@ import { computeContentBox, type ContentBox } from '@/lib/trimImage'
 import { passArtToMockup, readLocalProject, saveLocalProject } from '@/components/mockup/draft'
 import { VIEWS, VIEW_KEYS, type View } from '../mockup/garments'
 import StudioRetouch, { type Tool } from './StudioRetouch'
+import { QuickPrint } from './QuickPrint'
 import StudioText from './StudioText'
 import { newLayer, type TextLayer } from './textPath'
 import { frameSize } from './frameSize'
@@ -163,6 +163,7 @@ export default function StudioWorkspace() {
 
   const [assets, setAssets] = useState<StudioAsset[]>(() => sessionAssets)
   const [selectedId, setSelectedId] = useState<string | null>(() => sessionSelection)
+  const [advanced,setAdvanced]=useState(false)
   const [tool, setTool] = useState('')
   const [editing,setEditing] = useState<{layer:TextLayer; id?:string}>()
   const [pick,setPick] = useState(false)
@@ -235,14 +236,14 @@ export default function StudioWorkspace() {
   useEffect(() => {
     setSample(undefined)
     setPick(false)
-    if (!currentBlob || screen || selected?.resultBounds) return
+    if (!currentBlob || screen || selected?.resultBounds || (selected?.quick && !advanced)) return
     let active = true
     const file = new File([currentBlob], 'preview', { type: currentBlob.type })
     void computeContentBox(file).then(box => {
       if (active) setBounds({ blob: currentBlob, box })
     }).catch(() => { if (active) setBounds(undefined) })
     return () => { active = false }
-  }, [currentBlob,screen,selected?.resultBounds])
+  }, [currentBlob,screen,selected?.resultBounds,selected?.quick,advanced])
   const busy = selected?.busy ?? null
   const anyBusy = !restored || Boolean(batchBusy) || assets.some((asset) => asset.busy)
 
@@ -301,7 +302,7 @@ export default function StudioWorkspace() {
         id: crypto.randomUUID(),
         name: file.name,
         textLayer,
-        ...(auto ? {printWidth:'28',printPpi:300} : {}),
+        ...(auto ? {quick:true,printWidth:'28',printPpi:300,placement:'back' as const} : {}),
         originalUrl: url,
         originalFile: file,
         originalWidth: width,
@@ -334,8 +335,10 @@ export default function StudioWorkspace() {
         setSelectedId(valid[0].id)
         setShowOriginal(false)
         setRetouch(false)
+        setAdvanced(false)
+        setScheduled(undefined)
+        setTool(auto?'Retícula':'')
         if(auto) {
-          setTool('Retícula')
           setHalftoneMode('shirt')
           setLpi(DEFAULT_SHIRT_SCREEN.lpi)
           setHalftoneAngle(DEFAULT_SHIRT_SCREEN.angle)
@@ -369,7 +372,7 @@ export default function StudioWorkspace() {
       // sheet), drop the result instead of creating an orphan object URL.
       if (!mountedRef.current) return
       const previousAsset = sessionAssets.find(a => a.id === id)
-      const update: Partial<StudioAsset> = { textLayer:undefined, screen:undefined,previewBlob:undefined,resultBounds:undefined,halftoneApplied:false, ...extra }
+      const update: Partial<StudioAsset> = { quickError:undefined, textLayer:undefined, screen:undefined,previewBlob:undefined,resultBounds:undefined,halftoneApplied:false, ...extra }
       if (previousAsset?.fitPaper && previousAsset.paper && !update.screen) {
         const box=update.resultBounds ?? await computeContentBox(new File([blob],'fit',{type:blob.type}))
         if(!box.empty&&!box.scanFailed) update.printWidth=String(frameSize(previousAsset.paper,box).fit)
@@ -506,7 +509,7 @@ export default function StudioWorkspace() {
       const controller=new AbortController()
       abortHalftone.current=controller
       setProcessingHalftone(true)
-      patchAsset(asset.id, { busy: 'Preparando halftone…', progress: 0 })
+      patchAsset(asset.id, { quickError:undefined, busy: 'Preparando halftone…', progress: 0 })
       try {
         await yieldToPaint()
         controller.signal.throwIfAborted()
@@ -529,7 +532,7 @@ export default function StudioWorkspace() {
           : source.resultBlob
         controller.signal.throwIfAborted()
         const job:HalftoneJob=mode==='shirt' ? {
-          mode:'shirt',input,ppi,widthCm:widthFor(target),screen:settings,
+          mode:'shirt',input,ppi,widthCm:widthFor(target),screen:settings,trimBackdrop:asset.quick,
           box:input===source.resultBlob ? source.resultBounds ?? (bounds?.blob===input ? bounds.box : undefined) : undefined
         } : {mode:'classic',input,options:{
           invert,mode,dotSize:halftoneDotSize,
@@ -550,14 +553,17 @@ export default function StudioWorkspace() {
           } : {}),
         },{dims:result,signal:controller.signal,undoSnapshot:shirt?originalStep:undefined})
         if(shirt) {setPreviewBackground('shirt');setCompare(false)}
-        toast({title:'Halftone pronto',description:shirt ? settings.lpi+' LPI · '+settings.angle+'° · PNG pronto para impressão.' : 'PNG transparente pronto.'})
+        if(!asset.quick) toast({title:'Halftone pronto',description:shirt ? settings.lpi+' LPI · '+settings.angle+'° · PNG pronto para impressão.' : 'PNG transparente pronto.'})
       } catch (err) {
-        setAutoQueue([])
+        if(controller.signal.aborted) setAutoQueue([])
+        if(asset.quick) patchAsset(asset.id,{quickError:controller.signal.aborted ? 'Processamento cancelado. A versão anterior foi mantida.' :
+          (err instanceof Error ? err.message : 'Não foi possível preparar a estampa.')})
         if(asset.screen) {
           setFabric(asset.screen.color);setLpi(asset.screen.lpi);setHalftoneAngle(asset.screen.angle)
           setInkLimit(asset.screen.tolerance);setCleanBackground(asset.screen.cleanBackground??false)
           setPixelGrid(asset.screen.pixelGrid??false);setRestoreInk(asset.screen.restoreInk??0)
         }
+        if(asset.quick) return
         if(controller.signal.aborted) {
           if(mountedRef.current) toast({title:'Halftone cancelado',description:'A arte anterior foi mantida.'})
         } else toast({ variant: 'destructive', title: 'Falha ao criar halftone', description: err instanceof Error ? err.message : 'Erro desconhecido.' })
@@ -593,7 +599,7 @@ export default function StudioWorkspace() {
     const id=setTimeout(()=>{
       const asset=sessionAssets.find(a=>a.id===scheduled.id)
       setScheduled(undefined)
-      if(asset?.screen && selectedId===asset.id) void runHalftone(asset,scheduled.request)
+      if(asset && (asset.screen || asset.quick) && selectedId===asset.id) void runHalftone(asset,scheduled.request)
     },350)
     return ()=>clearTimeout(id)
   },[scheduled,anyBusy,runHalftone,selectedId])
@@ -607,7 +613,7 @@ export default function StudioWorkspace() {
     if(change.cleanBackground!==undefined) setCleanBackground(change.cleanBackground)
     if(change.restoreInk!==undefined) setRestoreInk(change.restoreInk)
     if(change.pixelGrid!==undefined) setPixelGrid(change.pixelGrid)
-    if(selected?.screen) setScheduled(old=>({id:selected.id,request:{settings:next,size:old?.id===selected.id?old.request.size:undefined}}))
+    if(selected?.screen || selected?.quick && !advanced) setScheduled(old=>({id:selected.id,request:{settings:next,size:old?.id===selected.id?old.request.size:undefined}}))
   }
 
   function adjustSize(change:Partial<ScreenSize>) {
@@ -712,7 +718,7 @@ export default function StudioWorkspace() {
     patchAsset(selected.id,{busy:'Restaurando etapa anterior…',progress:null})
     try {
       const dims='width' in lastStep && 'height' in lastStep ? {width:Number(lastStep.width),height:Number(lastStep.height)} : undefined
-      await setResult(selected.id,lastStep.resultBlob,lastStep,{dims,undoing:true})
+      await setResult(selected.id,lastStep.resultBlob,{...lastStep,quick:false,quickError:undefined},{dims,undoing:true})
       toast({title:'Etapa desfeita'})
     } catch(error) {
       toast({variant:'destructive',title:'Não foi possível desfazer',description:String(error)})
@@ -772,7 +778,7 @@ export default function StudioWorkspace() {
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault()
     setDragOver(false)
-    if (e.dataTransfer.files.length) addFiles(Array.from(e.dataTransfer.files),undefined,tool==='Retícula')
+    if (e.dataTransfer.files.length) addFiles(Array.from(e.dataTransfer.files),undefined,true)
   }
 
   const sourcePixels = selected && currentBox && !currentBox.empty && !currentBox.scanFailed
@@ -788,10 +794,18 @@ export default function StudioWorkspace() {
   const picking = pick && tool==='Fundo' && backgroundQuality==='flat' && !retouch && !compare && !showOriginal
   const frameWidth = targetWidth>0 && Number.isFinite(targetWidth) ? targetWidth : (currentBox?.widthPx ?? 0)*2.54/printPpi
   const adjustmentDisabled = anyBusy || !!retouch
+  const simple = !selected || (selected.quick && !advanced)
+  const inputs=<>
+    <input ref={autoInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" multiple className="hidden"
+      aria-label="Importar arte com halftone automático" onChange={e=>{if(e.target.files) void addFiles(Array.from(e.target.files),undefined,true);e.target.value=''}}/>
+    <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" multiple className="hidden"
+      aria-label="Importar sem halftone" onChange={e=>{if(e.target.files) void addFiles(Array.from(e.target.files));e.target.value=''}}/>
+  </>
 
 
   return (
     <div className="fbs-studio flex h-full flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      {inputs}
       {editing && <StudioText layer={editing.layer} onClose={()=>setEditing(undefined)} onSave={async (blob,textLayer)=>{
         if(!editing.id) await addFiles([new File([blob],'Frase.png',{type:'image/png'})],textLayer)
         else if(selected && editing.id===selected.id) {
@@ -802,9 +816,25 @@ export default function StudioWorkspace() {
         }
         setEditing(undefined)
       }}/>}
-      {/* ── Left: upload + queue ─────────────────────────────────────── */}
+      {simple ? <div className="min-h-0 w-full flex-1">
+        <QuickPrint key={selectedId} asset={selected} assets={assets} disabled={adjustmentDisabled || !!autoQueue.length}
+          updating={!!scheduled} color={fabric} chooseColor={color=>adjustScreen({color})}
+          chooseSize={size=>{
+            if(typeof size==='number') adjustSize({fitPaper:false,showFrame:false,printWidth:String(size),placement:size===28?'back':'front'})
+            else if(currentBox) adjustSize({paper:size,fitPaper:true,printWidth:String(frameSize(size,currentBox).fit)})
+          }}
+          openFile={()=>autoInputRef.current?.click()} manual={()=>fileInputRef.current?.click()}
+          text={()=>setEditing({layer:newLayer()})} select={setSelectedId} remove={()=>selected && removeAsset(selected.id)}
+          cancel={()=>abortHalftone.current?.abort()} undo={()=>void undoStep()}
+          editOriginal={()=>{if(selected) patchAsset(selected.id,{quick:false,quickError:undefined});setTool('')}}
+          retry={()=>selected && void runHalftone(selected,{settings})}
+          download={()=>selected && void downloadPng(selected)} sheet={()=>selected && void sendToSheet([selected])}
+          advanced={()=>{setAdvanced(true);setTool('Retícula');setZoom(100);setCompare(false);setShowOriginal(false)}}
+          restore={removed?undoRemoval:undefined} storageError={storageError} onDrop={onDrop}/>
+      </div> : <>
       <aside className="glass-panel fbs-side-panel flex w-full shrink-0 flex-col border-b lg:h-full lg:w-64 lg:border-b-0 lg:border-r xl:w-72">
         <div className="border-b px-4 py-2 lg:py-4">
+          {selected.quickError && <p role="alert" className="text-sm text-destructive">{selected.quickError}</p>}
           {storageError && <p role="alert" className="text-sm text-destructive">O Studio não conseguiu salvar ou recuperar as artes neste navegador.</p>}
           {removed && <Button size="sm" variant="outline" onClick={undoRemoval}>Desfazer exclusão</Button>}
 
@@ -818,7 +848,7 @@ export default function StudioWorkspace() {
           <button
             type="button"
             disabled={anyBusy || !!retouch}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => autoInputRef.current?.click()}
             onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
             onDragLeave={() => setDragOver(false)}
             onDrop={onDrop}
@@ -830,24 +860,15 @@ export default function StudioWorkspace() {
             <div className="glow-primary flex h-10 w-10 items-center justify-center rounded-xl bg-primary/15 text-primary">
               <Upload className="h-5 w-5" />
             </div>
-            <span className="text-sm font-medium">{tool==='Retícula'?'Adicionar arte para halftone':'Adicionar artes'}</span>
+            <span className="text-sm font-medium">Importar com halftone</span>
             <span className="text-[11px] text-muted-foreground">PNG, JPG, WebP ou SVG</span>
           </button>
-          <Button className="mt-2 w-full glow-primary" size="sm" disabled={adjustmentDisabled}
-            onClick={()=>autoInputRef.current?.click()}><CircleDot size={16}/> Importar com halftone</Button>
+          <Button className="mt-2 w-full" variant="outline" size="sm" disabled={adjustmentDisabled}
+            onClick={()=>fileInputRef.current?.click()}>Abrir sem halftone</Button>
           <Button className="mt-2 w-full" size="sm" variant="outline" disabled={adjustmentDisabled} onClick={()=>setEditing({layer:newLayer()})}>
             <Type size={16}/> Criar só texto
           </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/svg+xml"
-            multiple
-            className="hidden"
-            onChange={(e) => { if (e.target.files) addFiles(Array.from(e.target.files),undefined,tool==='Retícula'); e.target.value = '' }}
-          />
-          <input ref={autoInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" multiple className="hidden"
-            aria-label="Importar arte com halftone automático" onChange={e=>{if(e.target.files) void addFiles(Array.from(e.target.files),undefined,true);e.target.value=''}}/>
+          {selected.quick && <Button size="sm" className="mt-2 w-full" disabled={adjustmentDisabled || !!scheduled} onClick={()=>setAdvanced(false)}>Voltar ao modo simples</Button>}
         </div>
 
         <div className="flex items-center justify-between px-4 pb-2">
@@ -932,21 +953,6 @@ export default function StudioWorkspace() {
 
       {/* ── Right: preview + tools ───────────────────────────────────── */}
       <main className="flex min-w-0 flex-none flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-        {!selected ? (
-          <div className="flex flex-1 items-center justify-center p-8">
-            <button type="button" disabled={anyBusy || !!retouch} onClick={() => fileInputRef.current?.click()}
-              onDragOver={e => { e.preventDefault(); setDragOver(true) }} onDragLeave={() => setDragOver(false)} onDrop={onDrop}
-              className="fbs-empty-state flex max-w-sm flex-col items-center gap-4 rounded-3xl border border-dashed bg-card/40 px-8 py-12 text-center">
-              <div className="glow-primary flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/15 text-primary">
-                <ImagePlus className="h-7 w-7" />
-              </div>
-              <p className="text-base font-semibold">Arraste a arte ou clique para escolher</p>
-              <p className="text-xs text-muted-foreground">
-                PNG, JPG, WebP ou SVG
-              </p>
-            </button>
-          </div>
-        ) : (
           <div className="grid min-w-0 flex-1 grid-cols-1 items-start gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_345px] xl:grid-cols-[minmax(0,1fr)_370px]">
             {/* Preview */}
             <section className="fbs-preview-panel flex min-h-[320px] min-w-0 lg:sticky lg:top-3 lg:h-[calc(100dvh-5.5rem)] flex-col overflow-hidden rounded-2xl border bg-card/70 shadow-sm">
@@ -1383,7 +1389,7 @@ export default function StudioWorkspace() {
                     {VIEW_KEYS.map(face => <option key={face} value={face}>{VIEWS[face]}</option>)}
                   </select>
                 </label>
-                <Button className="w-full" variant="outline" disabled={adjustmentDisabled} onClick={() => {
+                <Button className="w-full" variant="outline" disabled={adjustmentDisabled || !!scheduled} onClick={() => {
                   try {
                     passArtToMockup(fileFromAsset(selected), selected.svg || selected.halftoneSvg ? undefined : selected.sourceWidth / selected.width, widthFor(selected), selected.placement)
                     navigate('/mockup')
@@ -1397,8 +1403,8 @@ export default function StudioWorkspace() {
               </div>
             </section>
           </div>
-        )}
       </main>
+      </>}
     </div>
   )
 }

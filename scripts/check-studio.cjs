@@ -31,7 +31,7 @@ async function run() {
         ctx.fillStyle='#ffffff';ctx.fillRect(240,160,120,80)
         return c.toDataURL().split(',')[1]
       }),'base64')
-      await page.locator('input[type=file]').first().setInputFiles({name:'estampa.png',mimeType:'image/png',buffer})
+      await page.getByLabel('Importar sem halftone').setInputFiles({name:'estampa.png',mimeType:'image/png',buffer})
       await button('A4').click()
       const size=page.getByLabel('Largura final (cm)')
       assert.equal(await size.inputValue(),'29.7')

@@ -3,7 +3,7 @@ import type { HalftoneOptions, HalftoneResult } from './halftone'
 import type { ShirtScreen } from './shirtScreen'
 
 export type HalftoneJob =
-  | { mode:'shirt'; input:Blob; screen:ShirtScreen; ppi:number; widthCm?:number; box?:ContentBox }
+  | { mode:'shirt'; input:Blob; screen:ShirtScreen; ppi:number; widthCm?:number; box?:ContentBox; trimBackdrop?:boolean }
   | { mode:'classic'; input:Blob; options:HalftoneOptions }
 
 export type HalftoneOutput = HalftoneResult & { preview:Blob; box?:ContentBox; outputBox?:ContentBox }
