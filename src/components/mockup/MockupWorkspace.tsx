@@ -1,4 +1,5 @@
 import { useEditorKeys } from '@/hooks/useEditorKeys'
+import MockupDownload from './MockupDownload'
 import { approvalViews } from './proofLayout'
 import { memo, useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
@@ -9,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
 import { importToSheet } from '@/store/sheetDraft'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
-import { artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText, rasterForRetouch, shapeArtwork } from './artwork'
+import { downloadSelectedArtwork, artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText, rasterForRetouch, shapeArtwork } from './artwork'
 import { cameraPercent, distributeLayers, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement } from './physicalScene'
 import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, takeGraphicLayers, passLayerToGraphic, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, sleeveMeasurements, VIEW_KEYS, VIEWS, type Garment, type Measurements, type SleeveMeasurements, type View } from './garments'
@@ -145,6 +146,8 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   const [leftPanel, setLeftPanel] = useState<'piece'|'colors'|'art'|null>(null)
   const [rightPanel, setRightPanel] = useState<'edit'|'export'|null>('edit')
   const [shapeColor, setShapeColor] = useState('#202025')
+  const [downloadOpen, setDownloadOpen] = useState(false)
+  const quickImport = useRef<HTMLInputElement>(null)
   const [artEditor,setArtEditor]=useState(false)
   const [localFonts,setLocalFonts]=useState<LocalFont[]>([])
   const [fontMessage,setFontMessage]=useState('')
@@ -493,7 +496,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     } finally { setBusy('') }
   }
 
-  function addImagesToBatch(files: File[]) {
+  function addImagesToBatch(files: File[], direct = false) {
     if (!files.length) return
     void action('Abrindo artes…', async () => {
       const accepted: typeof batch = []
@@ -502,15 +505,20 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
         try { accepted.push({ art: await importArtwork(file), face: files.length === 1 ? view : '' }) }
         catch (error) { rejected.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`) }
       }
+      if (direct && accepted.length === 1 && files.length === 1 && !batch.length && !pendingText && (selected?.text || !textValue.trim())) {
+        setImportErrors([])
+        applyBatch(accepted)
+        return
+      }
       setLeftPanel('art')
       setBatch(previous => [...previous, ...accepted])
       setImportErrors(rejected)
     })
   }
 
-  function applyBatch() {
-    if (pendingText || !batch.length || batch.some(item => !item.face)) return
-    const layers = batch.flatMap(({ art, face }): Layer[] => {
+  function applyBatch(items = batch) {
+    if (pendingText || !items.length || items.some(item => !item.face)) return
+    const layers = items.flatMap(({ art, face }): Layer[] => {
       if (!face) return []
       const size = sizeFor(measurements, face)
       const chest = draft.garment === 'polo' && face === 'front'
@@ -597,7 +605,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
 
   useEditorKeys(event => {
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select'))) return
-      if (busy || retouch || artEditor || event.defaultPrevented || event.isComposing || drag.current || pan.current) return
+      if (busy || retouch || artEditor || downloadOpen || event.defaultPrevented || event.isComposing || drag.current || pan.current) return
       if (event.key === 'Escape') { setExpanded(false); setPanMode(false); return }
       const modifier = event.ctrlKey || event.metaKey
       if (modifier && event.key.toLowerCase() === 'd' && selected && !pendingText && !event.repeat) {
@@ -770,12 +778,20 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
         <div className="mockup-heading-actions">
           {!!batch.length && <small>Indique os locais e adicione as artes à peça antes de enviar.</small>}
           {pendingText && <small>Atualize o texto para enviar.</small>}
-          <Button size="sm" variant="outline" disabled={disabled} onClick={() => fileRef.current?.click()}><ImagePlus size={16} /> Importar arte</Button>
+          <input type="file" ref={quickImport} accept={ACCEPT_ART} multiple hidden aria-label="Selecionar imagem para o mockup" onChange={event => {
+            addImagesToBatch(Array.from(event.currentTarget.files ?? []), true)
+            event.currentTarget.value = ''
+          }} />
+          <Button size="sm" variant="outline" disabled={disabled} onClick={() => quickImport.current?.click()}><ImagePlus size={16} /> Selecionar imagem</Button>
           <Button size="sm" variant="outline" aria-label="Abrir biblioteca de fontes" disabled={disabled} onClick={() => setLeftPanel('art')}><Type size={16} /> Texto e fontes</Button>
           <Button size="sm" variant="outline" disabled={locked || tabs.names.length >= 100} onClick={() => changeCount(tabs.names.length + 1, true)}>+ Novo mockup</Button>
-          <Button size="sm" disabled={disabled || pendingText || !!batch.length || (!draft.layers.length && !hasQueuedTransfer)} onClick={() => warnings.length ? sheetDialog.current?.showModal() : sendToSheet()}>
+          <Button size="sm" variant="outline" disabled={disabled || pendingText || !!batch.length || (!draft.layers.length && !hasQueuedTransfer)} onClick={() => warnings.length ? sheetDialog.current?.showModal() : sendToSheet()}>
             {!draft.layers.length && hasQueuedTransfer ? 'Retirar artes do projeto da folha' : 'Enviar para Montar Folha'} <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
+          <Button size="sm" disabled={disabled || pendingText || !!batch.length} onClick={() => {
+            try { assertValidMeasurements(); setDownloadOpen(true) }
+            catch (err) { toast({ title: String(err), variant: 'destructive' }) }
+          }}><ArrowDownToLine /> Baixar mockup</Button>
         </div>
       </div>
 
@@ -924,7 +940,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               </label>
               <button type="button" aria-label={`Remover ${item.art.name}`} onClick={() => setBatch(previous => previous.filter((_, i) => i !== index))}><Trash2 size={15} /></button>
             </div>)}
-            {!!batch.length && <Button disabled={pendingText || batch.some(item => !item.face)} onClick={applyBatch}>Adicionar artes à peça</Button>}
+            {!!batch.length && <Button disabled={pendingText || batch.some(item => !item.face)} onClick={() => applyBatch()}>Adicionar artes à peça</Button>}
             {importErrors.map((error, index) => <p key={index} role="alert">{error}</p>)}
             <label className="mockup-field"><span>Texto da estampa</span>
               <textarea value={textValue} onChange={event => setTextValue(event.target.value)} placeholder="Digite uma frase ou nome" maxLength={160} rows={2} />
@@ -977,7 +993,11 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               if(layer){setView(layer.view);applySelection(layer);setPanMode(false)}else clearTextSelection()
             }}><option value="">Selecione uma arte</option>{draft.layers.filter(l=>!lockedIds.includes(l.id)&&!hiddenIds.includes(l.id)).map(l=><option key={l.id} value={l.id}>{VIEWS[l.view]} · {l.name}</option>)}</select></label>
             {selected && <>
-            <button type="button" className="mockup-art-primary" disabled={!selected || pendingText} onClick={()=>setArtEditor(true)}><PenTool size={17}/> EDITAR / BAIXAR ARTE</button>
+            <button type="button" disabled={pendingText} onClick={()=>setArtEditor(true)}><PenTool size={16}/> Editar arte</button>
+            <button type="button" className="mockup-art-primary" disabled={pendingText} title="PNG transparente · 600 PPI na medida da arte" onClick={() => void action('Preparando estampa…', async () => {
+              assertValidMeasurements()
+              await downloadSelectedArtwork(selected, 'print', draft.garment, 600)
+            })}><ArrowDownToLine size={16}/> Baixar só a arte</button>
             <button type="button" disabled={!selected||locked} onClick={()=>{if(selected){passLayerToGraphic(selected,orderKey);navigate("/editor")}}}>Editar fora do mockup</button>
             </>}
           </div>}
@@ -997,7 +1017,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             onPointerDownCapture={startPan} onPointerMove={moveCanvas} onPointerUp={stopCanvas} onPointerCancel={stopCanvas} onLostPointerCapture={stopCanvas}
             onDragOver={event => { event.preventDefault(); setDraggingOver(true) }}
             onDragLeave={() => setDraggingOver(false)}
-            onDrop={event => { event.preventDefault(); setDraggingOver(false); addImagesToBatch(Array.from(event.dataTransfer.files)) }}>
+            onDrop={event => { event.preventDefault(); setDraggingOver(false); addImagesToBatch(Array.from(event.dataTransfer.files), true) }}>
             <div data-zoom-surface="" onDoubleClick={e => { if (e.target instanceof Element && e.target.closest("[data-layer]")) zoomAt("fit") }} style={{ width: viewport.w ? viewport.w * zoom / 100 : '100%', height: viewport.h ? viewport.h * zoom / 100 : '100%', margin: zoom <= 100 ? 'auto' : 0, display: 'grid', placeItems: 'center', gridTemplate: 'minmax(0, 1fr) / minmax(0, 1fr)' }}>
               <GarmentPreview draft={previewDraft} view={view} modeled={modeled} selected={selected?.id} guides={guides} rulers={rulers} paper={guides ? paper : undefined} onPointerDown={startDrag} />
             </div>
@@ -1039,15 +1059,14 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
         <aside className="mockup-controls mockup-right">
           <nav className="mockup-right-tabs" aria-label="Painéis de propriedades">
             <button type="button" aria-pressed={rightPanel==='edit'} aria-label="Camadas" title="Camadas e propriedades" onClick={()=>setRightPanel(p=>p==='edit'?null:'edit')}><Layers size={17}/><span>Camadas</span></button>
-            <button type="button" aria-pressed={rightPanel==='export'} aria-label="Exportar" title="Exportar" onClick={()=>setRightPanel(p=>p==='export'?null:'export')}><ArrowDownToLine size={17}/><span>Exportar</span></button>
+            <button type="button" aria-pressed={rightPanel==='export'} aria-label="Ficha e PDF" title="Ficha, PDF e outros formatos" onClick={()=>setRightPanel(p=>p==='export'?null:'export')}><ArrowDownToLine size={17}/><span>Ficha e PDF</span></button>
             <button type="button" aria-label={rightPanel?'Recolher painel direito':'Abrir painel direito'} onClick={()=>setRightPanel(p=>p?null:'edit')}>{rightPanel?<PanelRightClose size={17}/>:<PanelRightOpen size={17}/>}</button>
           </nav>
           <div className="mockup-right-content" data-panel="edit">
           {!draft.layers.length ? <Card title="Montar mockup">
             <Button variant="outline" onClick={() => setLeftPanel('piece')}><Shirt size={16} /> Modelo e tamanho</Button>
             <Button variant="outline" onClick={() => setLeftPanel('colors')}><Palette size={16} /> Cor da camiseta</Button>
-            <Button onClick={() => setLeftPanel('art')}><ImagePlus size={16} /> Artes e texto</Button>
-            <p>Arraste uma arte para a camiseta ou use Importar arte.</p>
+            <p>Escolha a vista e arraste a imagem para a camiseta.</p>
           </Card> : <Card title={`Camadas · ${draft.layers.length}`}>
             {hiddenIds.length > 0 && <p className="mockup-warning">Artes ocultas também saem na aprovação e na impressão.</p>}
             {currentLayers.length > 1 && <>
@@ -1205,6 +1224,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           </Card></div>
         </aside>
       </fieldset>
+      {downloadOpen && <MockupDownload draft={previewDraft} current={view} selected={selected} warnings={warnings} onClose={() => setDownloadOpen(false)} />}
       {artEditor && selected && <ArtEditor key={selected.id} layer={selected} garment={draft.garment} onClose={()=>setArtEditor(false)} onApply={patch=>{patchLayer(patch);applySelection({...selected,...patch});setArtEditor(false)}} onRetouch={tool=>{setArtEditor(false);openRetouch(tool)}}/>}
       {retouch && <StudioRetouch key={retouch.layer.id} initial={retouch.tool} original={retouch.blob} current={retouch.blob} recoverable printWidth={retouch.layer.width} onCancel={()=>setRetouch(undefined)} onSave={saveRetouch}/>}
       <dialog ref={sheetDialog} aria-label="Conferir as medidas para DTF" className="m-auto w-[min(94vw,470px)] rounded-xl bg-card p-5 text-card-foreground shadow-xl backdrop:bg-black/60">

@@ -8,7 +8,7 @@ const source=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4
 await page.getByLabel('Arquivo de arte').setInputFiles({name:'vetor-qa.svg',mimeType:'image/svg+xml',buffer:source});
 await page.getByLabel('Local de vetor-qa.svg').selectOption('front');await btn('Adicionar artes à peça').click();await btn('vetor-qa.svg').click();const before=await values();
 const zoom=await page.getByRole('slider',{name:'Zoom',exact:true}).inputValue();
-assert.ok(await btn('EDITAR / BAIXAR ARTE').isEnabled());await page.getByLabel('Escolher arte para editar').selectOption({label:'Frente · vetor-qa.svg'});await btn('EDITAR / BAIXAR ARTE').click();let d=page.getByRole('dialog',{name:'Editor individual de arte'});await d.waitFor();
+assert.ok(await btn('Editar arte').isEnabled());await page.getByLabel('Escolher arte para editar').selectOption({label:'Frente · vetor-qa.svg'});await btn('Editar arte').click();let d=page.getByRole('dialog',{name:'Editor individual de arte'});await d.waitFor();
 await d.getByRole('button',{name:'Aumentar zoom da arte'}).click();assert.ok(+await d.getByLabel('Zoom individual').inputValue()>100);await d.getByRole('button',{name:'Travar zoom',exact:true}).click();assert.ok(await d.getByLabel('Zoom individual').isDisabled());
 await d.getByRole('button',{name:'Cancelar zoom',exact:true}).click();assert.equal(await d.getByLabel('Zoom individual').inputValue(),'100');
 await d.getByLabel('Substituir cor #ff0000',{exact:true}).fill('#00ff00');

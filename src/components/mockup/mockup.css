@@ -258,3 +258,44 @@
   .mockup-heading-actions {gap:5px}
   .mockup-heading-actions button {font-size:12px;padding-inline:7px}
 }
+
+.photo-picker {
+  margin:auto; width:min(760px,95vw); max-height:92dvh; overflow:auto;
+  padding:clamp(14px,2vw,24px); border:1px solid hsl(var(--primary)/.35);
+  border-radius:18px; background:hsl(var(--card)); color:hsl(var(--foreground));
+  box-shadow:0 22px 100px #0005;
+}
+.photo-picker::backdrop {background:#030913c9}
+.photo-picker fieldset {min-width:0}
+.photo-picker input {accent-color:hsl(var(--primary))}
+.photo-choice {min-width:0;border-radius:12px;border:2px solid hsl(var(--border));overflow:hidden}
+.photo-choice .fbs-garment-preview {display:block;width:100%;height:clamp(100px,23vh,195px);background:#d6d7d9}
+.photo-choice span {display:flex;justify-content:center;align-items:center;gap:4px;font-size:12px;font-weight:600;min-height:38px}
+.photo-choice[aria-pressed=true] {border-color:hsl(var(--primary));background:hsl(var(--primary));color:hsl(var(--primary-foreground))}
+.mockup-stage-canvas[data-torso=true] .fbs-garment-preview {filter:none}
+.mockup-docked .mockup-stage-canvas {background:#d6d7d9}
+.mockup-stage-canvas .fbs-garment-preview {display:block}
+.mockup-heading-actions {gap:6px}
+.mockup-heading-actions button {gap:6px}
+.mockup-stage-bar .mockup-views button[aria-pressed=true] {color:#9af6eb;background:#193747;border-color:#318682}
+.mockup-zoom input {max-width:260px}
+.mockup-zoom .zoom-art {margin-right:auto}
+.mockup-zoom button:last-child {margin-left:auto}
+.mockup-docked .mockup-card {padding:12px;border-radius:12px}
+.mockup-docked .mockup-right-tabs {justify-content:space-between}
+.mockup-card .mockup-asset:has(.mockup-layer[aria-pressed=true]) {background:hsl(var(--primary)/.09);border-color:hsl(var(--primary)/.55)}
+.mockup-card .mockup-layer[aria-pressed=true] {border-color:hsl(var(--primary)/.45);background:transparent}
+.mockup-docked .mockup-art-access {justify-content:center;background:#122437;padding:5px 8px}
+.mockup-art-access .mockup-art-primary {background:#98f6e6;color:#091b29}
+.mockup-docked .mockup-zoom {justify-content:center}
+@media(max-width:680px) {
+  .mockup-heading-actions {display:grid;grid-template-columns:1fr 1fr;width:100%}
+  .mockup-heading-actions button:last-child {grid-area:1/2}
+  .mockup-heading-actions button:first-of-type {grid-area:1/1}
+  .mockup-heading-actions button:nth-of-type(2) {display:none}
+  .mockup-heading-actions small {grid-column:1/-1}
+  .mockup-docked .mockup-zoom {flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto}
+  .mockup-zoom button {flex:none;white-space:nowrap}
+  .mockup-art-access label {flex-basis:100%}
+  .mockup-art-access button {font-size:10px;padding:4px 6px}
+}

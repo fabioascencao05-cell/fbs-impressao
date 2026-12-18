@@ -454,3 +454,32 @@ export async function downloadPrint(transfer: Transfer, ppi: number, pdf: boolea
   await doc.svg(svg, { x: 0, y: 0, width, height })
   doc.save(`${filename(transfer.name)} - escala real.pdf`)
 }
+
+// Photo-only output uses the same garment renderer as the screen. Compose
+// sequentially so four views never need four full resolution canvases in RAM.
+export async function downloadMockupPhotos(draft: Draft, views: View[]) {
+  if (!views.length) throw new Error('Escolha pelo menos uma foto.')
+  const modeled = !!draft.modeled
+  const assets = await embedPhotos(draft, views.map(view => ({ view })), modeled)
+  const columns = Math.min(2, views.length)
+  const rows = Math.ceil(views.length / columns)
+  const tile = rows === 2 ? 1440 : 1920
+  const height = rows === 2 ? 1680 : 2400
+  const { canvas, ctx } = makeCanvas(tile * columns, height * rows)
+  const background = presentationBackground(draft)
+  if (background !== 'transparent') {
+    ctx.fillStyle = background
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
+  for (const [i, view] of views.entries()) {
+    const photo = await renderPhoto(draft, { view }, modeled, assets, tile)
+    const scale = Math.min(tile / photo.width, height / photo.height)
+    const w = photo.width * scale
+    const h = photo.height * scale
+    const offset = views.length === 3 && i === 2 ? tile / 2 : 0
+    ctx.drawImage(photo, offset + (i % columns) * tile + (tile - w) / 2, Math.floor(i / columns) * height + (height - h) / 2, w, h)
+    photo.width = photo.height = 0
+  }
+  const name = filename(jobTitle(draft) + ' - ' + views.map(v => VIEWS[v]).join(' e '))
+  downloadBlob(await canvasToBlob(canvas), name + '.png')
+}

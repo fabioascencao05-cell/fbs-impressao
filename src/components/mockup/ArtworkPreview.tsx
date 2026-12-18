@@ -59,9 +59,9 @@ export function ArtworkEditor({ layerItems, view, draft, transform, selected, gu
       const handle = Math.min(1.05, size.w / 18)
       return <g key={layer.id} transform={layerTransform(layer, yCorrection)}>
         <rect data-layer={layer.id} x={-layer.width / 2} y={-height / 2} width={layer.width} height={height}
-          fill="transparent" stroke={active ? '#ce830c' : 'none'} strokeWidth=".22"
+          fill="transparent" stroke={active ? '#007d96' : 'none'} strokeWidth=".22"
           className="cursor-move" onPointerDown={event => onPointerDown(event, layer)} />
-        {active && <circle cx={layer.width / 2} cy={height / 2} r={handle} fill="#ffbd28" stroke="#6a4500" strokeWidth=".2"
+        {active && <circle cx={layer.width / 2} cy={height / 2} r={handle} fill="#55f9e4" stroke="#05324a" strokeWidth=".2"
           className="cursor-nwse-resize" onPointerDown={event => onPointerDown(event, layer, true)} />}
       </g>
     })}

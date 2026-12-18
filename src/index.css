@@ -10,44 +10,44 @@
     --card-foreground: 222 47% 8%;
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 8%;
-    --primary: 43 96% 48%;
-    --primary-foreground: 222 47% 8%;
+    --primary: 178 86% 26%;
+    --primary-foreground: 0 0% 100%;
     --secondary: 210 30% 94%;
     --secondary-foreground: 222 47% 12%;
     --muted: 210 30% 94%;
     --muted-foreground: 215 16% 42%;
-    --accent: 43 95% 93%;
-    --accent-foreground: 35 88% 25%;
+    --accent: 173 56% 92%;
+    --accent-foreground: 183 90% 19%;
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 98%;
     --border: 214 20% 88%;
     --input: 214 20% 88%;
-    --ring: 43 96% 48%;
+    --ring: 178 86% 26%;
     --radius: 0.75rem;
     --grid-line: 222 20% 20% / 0.08;
   }
 
   .dark {
-    --background: 224 45% 6%;
+    --background: 220 51% 7%;
     --foreground: 210 40% 96%;
-    --card: 224 38% 10%;
+    --card: 216 44% 12%;
     --card-foreground: 210 40% 96%;
-    --popover: 224 38% 10%;
+    --popover: 216 44% 12%;
     --popover-foreground: 210 40% 96%;
-    --primary: 43 96% 58%;
-    --primary-foreground: 224 45% 6%;
-    --secondary: 224 30% 16%;
+    --primary: 171 87% 63%;
+    --primary-foreground: 220 51% 7%;
+    --secondary: 215 36% 18%;
     --secondary-foreground: 210 40% 96%;
-    --muted: 224 28% 15%;
+    --muted: 214 37% 16%;
     --muted-foreground: 217 18% 65%;
-    --accent: 38 92% 52%;
-    --accent-foreground: 224 45% 6%;
+    --accent: 174 48% 23%;
+    --accent-foreground: 220 51% 7%;
     --destructive: 0 72% 58%;
     --destructive-foreground: 0 0% 98%;
-    --border: 224 25% 20%;
-    --input: 224 25% 20%;
-    --ring: 43 96% 58%;
-    --grid-line: 43 96% 70% / 0.1;
+    --border: 213 31% 26%;
+    --input: 213 31% 26%;
+    --ring: 171 87% 63%;
+    --grid-line: 176 85% 72% / 0.1;
   }
 }
 
@@ -121,7 +121,7 @@
   box-shadow: 0 0 0 1px hsl(var(--primary) / 0.6), 0 0 32px -2px hsl(var(--primary) / 0.7);
 }
 
-/* FBS visual system: graphite glass, precision grid and a warm gold signal.
+/* FBS visual system: graphite glass, precision grid and a cool accent.
    These are purposefully surface-level so the app stays fast and readable on
    the dark production-room screens as well as on a phone in bright light. */
 .fbs-shell {
@@ -319,11 +319,11 @@
 .fbs-shell :is(h1,h2,h3) {letter-spacing:-.024em;text-wrap:balance}
 .fbs-top-nav {position:relative;background:linear-gradient(104deg,hsl(var(--card)),hsl(var(--muted)/.95),hsl(var(--card)))}
 .fbs-top-nav::after {content:"";position:absolute;bottom:-1px;left:0;right:0;height:2px;background:linear-gradient(90deg,hsl(var(--primary)),transparent 35%,transparent 65%,#13b8cc)}
-.fbs-shell .fbs-kicker {font-size:.69rem;color:#895100;letter-spacing:.13em}
-.dark .fbs-shell .fbs-kicker {color:#ffc950}
+.fbs-shell .fbs-kicker {font-size:.69rem;color:#0b7578;letter-spacing:.13em}
+.dark .fbs-shell .fbs-kicker {color:#8ceee1}
 .fbs-shell .fbs-nav-rail {border-radius:14px;padding:4px;background:hsl(var(--background)/.82)}
 .fbs-shell .fbs-nav-rail a {border-radius:10px;min-height:34px}
-.fbs-shell .fbs-nav-rail a[aria-current=page] {box-shadow:inset 0 1px 0 #fff5,0 3px 12px #ce87002b}
+.fbs-shell .fbs-nav-rail a[aria-current=page] {box-shadow:inset 0 1px 0 #fff5,0 3px 12px #00aaa52b}
 .fbs-shell .fbs-tool-card,.fbs-shell .mockup-card {background:linear-gradient(134deg,hsl(var(--card)),hsl(var(--card)/.94));box-shadow:0 5px 20px -14px #0b163a55}
 .fbs-shell .mockup-card h2 {font-size:.93rem}
 .fbs-shell .mockup-card p,.fbs-shell .mockup-card label,.fbs-shell .fbs-studio .text-xs {font-size:.8rem;line-height:1.45}
@@ -336,3 +336,19 @@
 .fbs-edit-tools button:hover:not(:disabled),.fbs-edit-tools button:focus-visible {border-color:hsl(var(--primary));background:hsl(var(--primary)/.13)}
 .fbs-edit-tools button:disabled {opacity:.5}
 @media (prefers-reduced-motion:reduce){.fbs-orb,.fbs-status-dot{animation:none}}
+
+
+.fbs-shell {background:radial-gradient(ellipse at 68% 0%, hsl(var(--primary)/.055), transparent 60%)}
+.fbs-top-nav {background:hsl(var(--card));border-bottom:1px solid hsl(var(--primary)/.25)}
+.fbs-top-nav::after {height:1px;background:linear-gradient(90deg,transparent,hsl(var(--primary)),#4084e7,transparent)}
+.fbs-top-nav a[aria-current=page], .fbs-shell button.bg-primary {
+  box-shadow:0 0 0 1px hsl(var(--primary)/.2),0 4px 18px -8px hsl(var(--primary)/.55);
+  background-image:linear-gradient(110deg,transparent,hsl(198 95% 58%/.32));
+}
+.fbs-shell .workspace-bg {background-size:18px 18px,100% 100%}
+.fbs-shell .fbs-upload-zone {background:linear-gradient(136deg,hsl(var(--card)),hsl(var(--primary)/.065));border-color:hsl(var(--primary)/.5)}
+.fbs-shell .fbs-side-panel {background:hsl(var(--card));backdrop-filter:none}
+.fbs-shell .fbs-queue-item {background:hsl(var(--muted)/.6)}
+.fbs-shell .graphic-primary {background:#72efdc;color:#04202c}
+.fbs-shell .graphic-properties {border-bottom:1px solid #28676b}
+.fbs-shell .graphic-title {background:#101c2b}

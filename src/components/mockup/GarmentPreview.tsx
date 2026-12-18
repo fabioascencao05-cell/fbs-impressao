@@ -83,9 +83,9 @@ function toneMatrix(hex: string) {
   // A neutral fabric photo retains the variation in its fibers, even in navy.
   const color = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
   const rows = color.map(channel => {
-    const slope = .15 + .74 * channel
+    const slope = .20 + .76 * channel
     const referenceLight = .86
-    return `${slope * .2126} ${slope * .7152} ${slope * .0722} 0 ${channel * .93 - slope * referenceLight}`
+    return `${slope * .2126} ${slope * .7152} ${slope * .0722} 0 ${channel * .97 - slope * referenceLight}`
   })
   return rows.join(' ') + ' 0 0 0 1 0'
 }
@@ -100,10 +100,10 @@ function InkLighting({ id, photo, frame, image, dyed = false }: { dyed?: boolean
   return <filter id={id} x={frame.x} y={frame.y} width={frame.w} height={frame.h}
     filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
     <feImage href={photo} x={image.x} y={image.y} width={image.w} height={image.h} preserveAspectRatio="none" result="fabric" />
-    <feGaussianBlur in="fabric" stdDeviation="1.1" result="folds" />
+    <feGaussianBlur in="fabric" stdDeviation="1.25" result="folds" />
     <feColorMatrix in="folds" type="matrix" values=".43 .43 .43 0 -.54 .31 .31 .31 0 -.25 0 0 0 0 .5 0 0 0 0 1" result="surface" />
-    <feDisplacementMap in="SourceGraphic" in2="surface" scale="6" xChannelSelector="R" yChannelSelector="G" result="warped" />
-    <feColorMatrix in="fabric" type="matrix" values={dyed ? '.035 .035 .035 0 .92 .035 .035 .035 0 .92 .035 .035 .035 0 .92 0 0 0 1 0' : '.14 .14 .14 0 .61 .14 .14 .14 0 .61 .14 .14 .14 0 .61 0 0 0 1 0'} result="light" />
+    <feDisplacementMap in="SourceGraphic" in2="surface" scale={dyed ? 3 : 7} xChannelSelector="R" yChannelSelector="G" result="warped" />
+    <feColorMatrix in="fabric" type="matrix" values={dyed ? '.035 .035 .035 0 .92 .035 .035 .035 0 .92 .035 .035 .035 0 .92 0 0 0 1 0' : '.23 .23 .23 0 .38 .23 .23 .23 0 .38 .23 .23 .23 0 .38 0 0 0 1 0'} result="light" />
     <feComposite in="light" in2="warped" operator="in" result="inkLight" />
     <feBlend in="warped" in2="inkLight" mode="multiply" result="shaded" />
     <feColorMatrix in="fabric" type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .05 .05 .05 0 -.10" result="sheen" />
@@ -151,7 +151,10 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
   const id = useId().replace(/[^\w-]/g, '')
   const { garment, layers } = draft
   const colors = draft.colors[garment]
-  const { panel, image, frame: photoFrame, active, other, face } = studioPhotoScene(draft, view, detail, aspect)
+  const { panel, image, frame: baseFrame, active, other, face } = studioPhotoScene(draft, view, detail, aspect)
+  const shadow = !detail && presentationBackground(draft) !== 'transparent'
+  const photoFrame = shadow ? { x: baseFrame.x - baseFrame.w * .055, y: baseFrame.y - baseFrame.h * .055,
+    w: baseFrame.w * 1.11, h: baseFrame.h * 1.11 } : baseFrame
   const frame = frameWithPaper(photoFrame, controls.paper, controls.guides, guideCenter(draft.sizes[garment], view), (x, y) => studioPoint(active, draft, x, y))
   const paths = photoPaths(draft, view)
   const photo = assets?.[paths.photo] ?? paths.photo
@@ -169,6 +172,13 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
 
   return <SvgFrame id={id} frame={frame} background={presentationBackground(draft)} label={labelFor(draft, view, detail)}>
     <defs>
+      {shadow && <filter id={`${id}-shadow`} x="-20%" y="-20%" width="140%" height="140%" colorInterpolationFilters="sRGB">
+        <feGaussianBlur in="SourceAlpha" stdDeviation="9" result="ambient" />
+        <feOffset in="ambient" dx="3" dy="9" result="wide" />
+        <feGaussianBlur in="SourceAlpha" stdDeviation="2.2" result="contact" />
+        <feOffset in="contact" dy="2" result="near" />
+        <feComposite in="near" in2="wide" operator="arithmetic" k2=".13" k3=".22" />
+      </filter>}
       <Tint id={`${id}-body`} color={colors.body} />
       {parts.map(({ path, color }, index) => <g key={path}>
         <clipPath id={`${id}-part-${index}`}><path d={path} /></clipPath>
@@ -189,6 +199,7 @@ function StudioPreview({ draft, view, assets, detail, numbered, aspect, ...contr
       <InkLighting id={`${id}-ink`} photo={photo} frame={frame} image={image} />
     </defs>
     <g transform={garmentTransform}>
+      {shadow && <image href={photo} width={STUDIO_WIDTH} height={STUDIO_HEIGHT} preserveAspectRatio="none" filter={`url(#${id}-shadow)`} />}
       <image href={photo} width={STUDIO_WIDTH} height={STUDIO_HEIGHT} preserveAspectRatio="none" filter={`url(#${id}-body)`} />
       {parts.map(({ path }, index) => <g key={path} clipPath={`url(#${id}-part-${index})`}>
         <image href={photo} width={STUDIO_WIDTH} height={STUDIO_HEIGHT} preserveAspectRatio="none" filter={`url(#${id}-tone-${index})`} />

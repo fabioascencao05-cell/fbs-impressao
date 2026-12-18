@@ -84,7 +84,7 @@ async function run() {
       await shot('studio')
       await button('Usar no mockup').click()
       await page.waitForURL('**/mockup')
-      await button('EDITAR / BAIXAR ARTE').waitFor()
+      await button('Editar arte').waitFor()
       await shot('applied')
       await button('Enviar para Montar Folha').click()
       await page.waitForURL('**/montar')
