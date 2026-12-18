@@ -45,7 +45,7 @@ async function run() {
       await img.click({position:{x:6,y:6}})
       await page.getByText('#ffffff ×').waitFor()
       await button('Tirar o fundo').click()
-      await button('Voltar uma etapa').waitFor()
+      await page.locator('button:enabled',{hasText:'Voltar uma etapa'}).waitFor()
       await page.getByText('42 × 25.20 cm',{exact:false}).waitFor()
       await button('Peito 9 cm').click()
       await button(/Escrever/).click()

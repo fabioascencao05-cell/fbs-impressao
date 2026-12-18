@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Type, Crop, Circle, Eraser, Upload, Paintbrush,
@@ -16,6 +16,7 @@ import {
   Layers3,
   WandSparkles,
   CircleDot,
+  Undo2,
   Palette,
   Shirt,
 } from 'lucide-react'
@@ -28,7 +29,7 @@ import { removeBackground, type BackgroundQuality } from '@/lib/imageTools/remov
 import { enhanceImage, type EnhanceProfile } from '@/lib/imageTools/enhanceImage'
 import { vectorizeToSvg, svgToPngBlob, type VectorizeFidelity, type VectorizePreset } from '@/lib/imageTools/vectorize'
 import { printPng, printSize } from '@/lib/imageTools/printPng'
-import { getMinimumHalftoneSpacing, createHalftone, type HalftoneMode } from '@/lib/imageTools/halftone'
+import { getMinimumHalftoneSpacing, type HalftoneMode } from '@/lib/imageTools/halftone'
 import { downloadBlob, downloadText, loadImageFromBlob, canvasToBlob, withExtension } from '@/lib/imageTools/imageUtils'
 import { EXPORT_PX_PER_CM } from '@/lib/constants'
 import { computeContentBox, type ContentBox } from '@/lib/trimImage'
@@ -39,7 +40,8 @@ import StudioText from './StudioText'
 import { newLayer, type TextLayer } from './textPath'
 import { frameSize } from './frameSize'
 import { PrintFrame } from './printFrame'
-import type { StudioAsset } from './studioTypes'
+import type { StudioAsset, StudioUndo } from './studioTypes'
+import { processHalftone, type HalftoneJob } from '@/lib/imageTools/halftoneJob'
 
 let studioLoaded = false
 let studioWrite = Promise.resolve()
@@ -52,6 +54,16 @@ function widthFor(asset: StudioAsset) {
   const width = Number(asset.printWidth.trim().replace(',', '.'))
   if (!Number.isFinite(width) || width <= 0) throw new Error(`Confira a largura em centímetros de ${asset.name}.`)
   return width
+}
+
+function snapshotStep(a:StudioAsset):StudioUndo {
+  return {resultBlob:a.resultBlob,previewBlob:a.previewBlob,resultBounds:a.resultBounds,textLayer:a.textLayer,sourceWidth:a.sourceWidth,
+    cropped:a.cropped,solidAlpha:a.solidAlpha,svg:a.svg,vectorSource:a.vectorSource,vectorPathCount:a.vectorPathCount,
+    halftoneSvg:a.halftoneSvg,halftoneApplied:a.halftoneApplied,screen:a.screen,width:a.width,height:a.height}
+}
+
+function resultUrlFor(asset:SavedAsset|StudioAsset,originalUrl:string) {
+  return !asset.previewBlob && asset.resultBlob===asset.originalFile ? originalUrl : URL.createObjectURL(asset.previewBlob ?? asset.resultBlob)
 }
 
 function releaseAsset(asset: StudioAsset) {
@@ -156,7 +168,6 @@ export default function StudioWorkspace() {
   const [shadows, setShadows] = useState(false)
   const [holes, setHoles] = useState(false)
   const [invert, setInvert] = useState(false)
-  const [previous, setPrevious] = useState<StudioAsset>()
   const [bounds, setBounds] = useState<{ blob: Blob; box: ContentBox }>()
   const [enhanceScale, setEnhanceScale] = useState(2)
   const [enhanceProfile, setEnhanceProfile] = useState<EnhanceProfile>('balanced')
@@ -182,6 +193,8 @@ export default function StudioWorkspace() {
   const [retouch, setRetouch] = useState<Tool | false>(false)
   const [dragOver, setDragOver] = useState(false)
   const abortPhoto = useRef<AbortController>()
+  const abortHalftone = useRef<AbortController>()
+  const [processingHalftone,setProcessingHalftone] = useState(false)
   const [processingPhoto, setProcessingPhoto] = useState(false)
   const [batchBusy, setBatchBusy] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -190,7 +203,7 @@ export default function StudioWorkspace() {
   const printWidth = selected?.printWidth ?? ''
   const printPpi = selected?.printPpi ?? 300
   const currentBlob = selected?.resultBlob
-  const scanned = bounds?.blob === currentBlob ? bounds?.box : undefined
+  const scanned = selected?.resultBounds ?? (bounds?.blob === currentBlob ? bounds?.box : undefined)
   // A screen is already sized and cropped. White space created by the shirt
   // knockout is part of that size and must not stretch the remaining dots.
   const currentBox = selected?.screen ? {
@@ -210,14 +223,14 @@ export default function StudioWorkspace() {
   useEffect(() => {
     setSample(undefined)
     setPick(false)
-    if (!currentBlob || screen) return
+    if (!currentBlob || screen || selected?.resultBounds) return
     let active = true
     const file = new File([currentBlob], 'preview', { type: currentBlob.type })
     void computeContentBox(file).then(box => {
       if (active) setBounds({ blob: currentBlob, box })
     }).catch(() => { if (active) setBounds(undefined) })
     return () => { active = false }
-  }, [currentBlob,screen])
+  }, [currentBlob,screen,selected?.resultBounds])
   const busy = selected?.busy ?? null
   const anyBusy = !restored || Boolean(batchBusy) || assets.some((asset) => asset.busy)
 
@@ -226,7 +239,7 @@ export default function StudioWorkspace() {
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false; abortPhoto.current?.abort() }
+    return () => { mountedRef.current = false; abortPhoto.current?.abort(); abortHalftone.current?.abort() }
   }, [])
   useEffect(() => {
     sessionAssets = assets.map(asset => asset.busy ? { ...asset, busy: null, progress: null } : asset)
@@ -242,7 +255,7 @@ export default function StudioWorkspace() {
       if (!saved || sessionAssets.length) return
       setAssets(saved.assets.map(asset => {
         const originalUrl = URL.createObjectURL(asset.originalFile)
-        return { ...asset, originalUrl, resultUrl: asset.resultBlob === asset.originalFile ? originalUrl : URL.createObjectURL(asset.resultBlob), busy: null, progress: null }
+        return { ...asset, originalUrl, resultUrl: resultUrlFor(asset,originalUrl), busy: null, progress: null }
       }))
       setSelectedId(saved.selection)
     }, () => { if (alive) setStorageError(true) }).finally(() => { if (alive) setRestored(true) })
@@ -322,21 +335,25 @@ export default function StudioWorkspace() {
   // Replaces an asset's result with a new blob (revoking the stale URL) and
   // refreshes its dimensions.
   const setResult = useCallback(
-    async (id: string, blob: Blob, extra?: Partial<StudioAsset>) => {
-      const dims = await loadDims(blob)
+    async (id: string, blob: Blob, extra?: Partial<StudioAsset>, options?: {
+      dims?:{width:number;height:number}; signal?:AbortSignal; undoing?:boolean
+    }) => {
+      const dims = options?.dims ?? await loadDims(blob)
+      options?.signal?.throwIfAborted()
       if (!dims.width || !dims.height) throw new Error('Falha ao preparar a imagem. A versão anterior foi mantida.')
       // If the view unmounted while processing (e.g. user navigated to the
       // sheet), drop the result instead of creating an orphan object URL.
       if (!mountedRef.current) return
       const previousAsset = sessionAssets.find(a => a.id === id)
-      const update: Partial<StudioAsset> = { textLayer:undefined, screen:undefined, ...extra }
+      const update: Partial<StudioAsset> = { textLayer:undefined, screen:undefined,previewBlob:undefined,resultBounds:undefined,halftoneApplied:false, ...extra }
       if (previousAsset?.fitPaper && previousAsset.paper && !update.screen) {
-        const box=await computeContentBox(new File([blob],'fit',{type:blob.type}))
+        const box=update.resultBounds ?? await computeContentBox(new File([blob],'fit',{type:blob.type}))
         if(!box.empty&&!box.scanFailed) update.printWidth=String(frameSize(previousAsset.paper,box).fit)
       }
-      if (previousAsset) setPrevious(previousAsset.screen ? undefined : previousAsset)
+      options?.signal?.throwIfAborted()
+      if (!mountedRef.current) return
       setShowOriginal(false)
-      const url = URL.createObjectURL(blob)
+      const url = URL.createObjectURL(update.previewBlob ?? blob)
       setAssets((prev) => {
         // Asset was removed mid-operation — revoke the fresh URL, keep state.
         if (!prev.some((a) => a.id === id)) {
@@ -346,7 +363,7 @@ export default function StudioWorkspace() {
         return prev.map((a) => {
           if (a.id !== id) return a
           if (a.resultUrl !== a.originalUrl) URL.revokeObjectURL(a.resultUrl)
-          return { ...a, resultBlob: blob, resultUrl: url, width: dims.width, height: dims.height, ...update }
+          return { ...a, resultBlob: blob, resultUrl: url, width: dims.width, height: dims.height, undo:options?.undoing ? undefined : snapshotStep(a), ...update }
         })
       })
     },
@@ -461,55 +478,59 @@ export default function StudioWorkspace() {
 
   const runHalftone = useCallback(
     async (asset: StudioAsset) => {
-      patchAsset(asset.id, { busy: 'Criando retícula…', progress: null })
+      if(abortHalftone.current) return
+      const controller=new AbortController()
+      abortHalftone.current=controller
+      setProcessingHalftone(true)
+      patchAsset(asset.id, { busy: 'Preparando halftone…', progress: 0 })
       try {
         await yieldToPaint()
-        if (halftoneMode==='shirt') {
-          const file=fileFromAsset(asset)
-          const box=await computeContentBox(file)
-          const ppi=asset.printPpi ?? 300
-          const {width,height}=printSize(box,ppi,widthFor(asset))
-          const png=await printPng(file,box,width,height,ppi,false,{color:fabric,lpi,angle:halftoneAngle,tolerance:inkLimit})
-          await setResult(asset.id,png,{
-            svg:null,vectorSource:null,vectorPathCount:null,halftoneSvg:null,halftoneApplied:true,
-            sourceWidth:asset.sourceWidth*box.widthPx/box.naturalWidthPx, cropped:true, solidAlpha:true,
+        controller.signal.throwIfAborted()
+        const ppi=asset.printPpi ?? 300
+        const svg=asset.svg ?? asset.halftoneSvg
+        // SVG decoding in a Worker is not supported by every browser.
+        // Use a proportional raster for an imported vector when necessary.
+        const input=svg && (halftoneMode==='shirt' || asset.resultBlob.type==='image/svg+xml')
+          ? await svgToPngBlob(svg,Math.max(asset.width,Math.round((widthFor(asset) ?? 0)*ppi/2.54)))
+          : asset.resultBlob
+        controller.signal.throwIfAborted()
+        const job:HalftoneJob=halftoneMode==='shirt' ? {
+          mode:'shirt',input,ppi,widthCm:widthFor(asset),
+          screen:{ color:fabric,lpi,angle:halftoneAngle,tolerance:inkLimit },
+          box:input===asset.resultBlob ? asset.resultBounds ?? (bounds?.blob===input ? bounds.box : undefined) : undefined
+        } : {mode:'classic',input,options:{
+          invert,mode:halftoneMode,dotSize:halftoneDotSize,
+          spacing:Math.max(halftoneSpacing,getMinimumHalftoneSpacing(asset.width,asset.height)),
+          angle:halftoneAngle,intensity:halftoneIntensity,color:halftoneColor,
+        }}
+        const result=await processHalftone(job,controller.signal,(progress,busy)=>patchAsset(asset.id,{progress,busy}))
+        controller.signal.throwIfAborted()
+        const box=result.box
+        const shirt=job.mode==='shirt' && box
+        await setResult(asset.id,result.blob,{
+          svg:null,vectorSource:null,vectorPathCount:null,halftoneSvg:result.svg,halftoneApplied:true,
+          previewBlob:result.preview,resultBounds:result.outputBox,
+          ...(shirt ? {
+            sourceWidth:asset.sourceWidth*box.widthPx/box.naturalWidthPx,cropped:true,solidAlpha:true,
             screen:{color:fabric,cm:asset.printWidth,ppi,lpi,angle:halftoneAngle,tolerance:inkLimit,
-              before:{resultBlob:asset.resultBlob,textLayer:asset.textLayer,sourceWidth:asset.sourceWidth,
-                cropped:asset.cropped,solidAlpha:asset.solidAlpha,svg:asset.svg,vectorSource:asset.vectorSource,
-                vectorPathCount:asset.vectorPathCount}},
-          })
-          setPreviewBackground('shirt')
-          setCompare(false)
-          toast({title:'Halftone pronto',description:lpi+' LPI · '+halftoneAngle+'° · Veja a transparência em Fundo.'})
-          return
-        }
-        const result = await createHalftone(asset.resultBlob, {
-          invert,
-          mode: halftoneMode,
-          dotSize: halftoneDotSize,
-          spacing: Math.max(halftoneSpacing, getMinimumHalftoneSpacing(asset.width, asset.height)),
-          angle: halftoneAngle,
-          intensity: halftoneIntensity,
-          color: halftoneColor,
-        })
-        await setResult(asset.id, result.blob, {
-          svg: null,
-          vectorSource: null,
-          vectorPathCount: null,
-          halftoneSvg: result.svg,
-          halftoneApplied: true,
-        })
-        toast({
-          title: 'Halftone pronto',
-          description: `${result.dotCount.toLocaleString('pt-BR')} ponto(s) · PNG transparente${result.svg ? ' e SVG de pontos editável' : ''}${result.capped ? ' · limite seguro aplicado' : ''}.`,
-        })
+              before:snapshotStep(asset)},
+          } : {}),
+        },{dims:result,signal:controller.signal})
+        if(shirt) {setPreviewBackground('shirt');setCompare(false)}
+        toast({title:'Halftone pronto',description:shirt ? lpi+' LPI · '+halftoneAngle+'° · Use Voltar uma etapa para refazer.' : 'PNG transparente pronto. Use Voltar uma etapa para refazer.'})
       } catch (err) {
-        toast({ variant: 'destructive', title: 'Falha ao criar halftone', description: err instanceof Error ? err.message : 'Erro desconhecido.' })
+        if(controller.signal.aborted) {
+          if(mountedRef.current) toast({title:'Halftone cancelado',description:'A arte anterior foi mantida.'})
+        } else toast({ variant: 'destructive', title: 'Falha ao criar halftone', description: err instanceof Error ? err.message : 'Erro desconhecido.' })
       } finally {
-        patchAsset(asset.id, { busy: null, progress: null })
+        if(abortHalftone.current===controller) abortHalftone.current=undefined
+        if(mountedRef.current) {
+          setProcessingHalftone(false)
+          patchAsset(asset.id, { busy: null, progress: null })
+        }
       }
     },
-    [fabric,lpi,inkLimit,invert, halftoneAngle, halftoneColor, halftoneDotSize, halftoneIntensity, halftoneMode, halftoneSpacing, patchAsset, setResult]
+    [bounds,fabric,lpi,inkLimit,invert, halftoneAngle, halftoneColor, halftoneDotSize, halftoneIntensity, halftoneMode, halftoneSpacing, patchAsset, setResult]
   )
 
   async function downloadPng(asset: StudioAsset) {
@@ -575,19 +596,18 @@ export default function StudioWorkspace() {
     const index = assets.findIndex(asset => asset.id === id)
     if (index < 0) return
     const next = assets.filter(asset => asset.id !== id)
-    if (previous?.id === id) setPrevious(undefined)
     setRemoved({ items: [assets[index]], index })
     if (selectedId === id) setRetouch(false)
     setAssets(next)
     if (selectedId === id) setSelectedId(next[0]?.id ?? null)
-  }, [assets, selectedId, previous])
+  }, [assets, selectedId])
 
   const undoRemoval = useCallback(() => {
     if (!removed) return
     const { items, index } = removed
     const restoredItems = items.map(asset => {
       const originalUrl = URL.createObjectURL(asset.originalFile)
-      const resultUrl = asset.resultBlob === asset.originalFile ? originalUrl : URL.createObjectURL(asset.resultBlob)
+      const resultUrl = resultUrlFor(asset,originalUrl)
       return { ...asset, originalUrl, resultUrl }
     })
     setAssets(list => [...list.slice(0, index), ...restoredItems, ...list.slice(index)])
@@ -596,21 +616,44 @@ export default function StudioWorkspace() {
     setRemoved(undefined)
   }, [removed])
 
+  const lastStep=useMemo(()=>selected?.undo ?? (selected?.screen?.before ? {
+    ...selected.screen.before,screen:undefined,halftoneSvg:null,halftoneApplied:false,
+  } : undefined),[selected?.undo,selected?.screen])
+
+  const undoStep=useCallback(async()=>{
+    if(!selected || !lastStep || anyBusy || retouch) return
+    patchAsset(selected.id,{busy:'Restaurando etapa anterior…',progress:null})
+    try {
+      const dims='width' in lastStep && 'height' in lastStep ? {width:Number(lastStep.width),height:Number(lastStep.height)} : undefined
+      await setResult(selected.id,lastStep.resultBlob,lastStep,{dims,undoing:true})
+      toast({title:'Etapa desfeita'})
+    } catch(error) {
+      toast({variant:'destructive',title:'Não foi possível desfazer',description:String(error)})
+    } finally {patchAsset(selected.id,{busy:null,progress:null})}
+  },[selected,lastStep,anyBusy,retouch,patchAsset,setResult])
+
   useEffect(() => {
     function onDelete(event: KeyboardEvent) {
-      if (event.repeat || event.defaultPrevented || event.isComposing || anyBusy || editing || retouch) return
+      if (event.repeat || event.defaultPrevented || event.isComposing || editing || retouch) return
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select'))) return
+      if(processingHalftone && (event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='z') {
+        event.preventDefault()
+        abortHalftone.current?.abort()
+        return
+      }
+      if(anyBusy) return
       if (event.key === 'Delete' && selectedId) {
         event.preventDefault()
         removeAsset(selectedId)
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && removed) {
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && (removed || lastStep)) {
         event.preventDefault()
-        undoRemoval()
+        if(removed) undoRemoval()
+        else void undoStep()
       }
     }
     window.addEventListener('keydown', onDelete)
     return () => window.removeEventListener('keydown', onDelete)
-  }, [selectedId, anyBusy, editing, retouch, removeAsset, removed, undoRemoval])
+  }, [selectedId, anyBusy, editing, retouch, removeAsset, removed, undoRemoval,lastStep,undoStep,processingHalftone])
 
   const sendToSheet = useCallback(
     async (list: StudioAsset[]) => {
@@ -658,9 +701,6 @@ export default function StudioWorkspace() {
   const picking = pick && tool==='Fundo' && backgroundQuality==='flat' && !retouch && !compare && !showOriginal
   const frameWidth = targetWidth>0 && Number.isFinite(targetWidth) ? targetWidth : (currentBox?.widthPx ?? 0)*2.54/printPpi
   const adjustmentDisabled = anyBusy || !!retouch
-  const lastStep=selected?.screen ? {
-    ...selected.screen.before,screen:undefined,halftoneSvg:null,halftoneApplied:false,
-  } : previous?.id===selected?.id ? previous : undefined
 
 
   return (
@@ -725,7 +765,6 @@ export default function StudioWorkspace() {
           </span>
           {!!assets.length && <Button size="sm" variant="ghost" disabled={anyBusy || !!retouch} onClick={() => {
             if (!window.confirm('Limpar todas as imagens do Studio? O mockup e a fila DTF serão preservados.')) return
-            setPrevious(undefined)
             setRemoved({ items: assets, index: 0 })
             setAssets([])
             setSelectedId(null)
@@ -824,7 +863,7 @@ export default function StudioWorkspace() {
                 <div className="min-w-0">
                   <span className="block truncate text-sm font-semibold">{selected.name}</span>
                   <span className="text-[11px] text-muted-foreground">
-                    {isVector ? 'Formato SVG' : sourcePixels ? `Até ${(sourcePixels / EXPORT_PX_PER_CM).toFixed(1)} cm a 300 PPI` : 'Verificando a área visível'}
+                    {selected.previewBlob ? 'Prévia leve · PNG em resolução integral' : isVector ? 'Formato SVG' : sourcePixels ? `Até ${(sourcePixels / EXPORT_PX_PER_CM).toFixed(1)} cm a 300 PPI` : 'Verificando a área visível'}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -840,6 +879,11 @@ export default function StudioWorkspace() {
                       <CircleDot className="mr-1 h-3 w-3" /> Retícula aplicada
                     </Badge>
                   )}
+                  <Button variant="outline" size="sm" className="h-8 border-primary/60"
+                    disabled={!processingHalftone && (!lastStep || adjustmentDisabled)}
+                    onClick={()=>processingHalftone ? abortHalftone.current?.abort() : void undoStep()}>
+                    <Undo2 size={15}/> Voltar uma etapa
+                  </Button>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -912,6 +956,8 @@ export default function StudioWorkspace() {
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background/70 backdrop-blur-sm">
                     <Loader2 className="h-7 w-7 animate-spin text-primary" />
                     <p className="text-sm font-medium">{busy}</p>
+                    {processingHalftone && <Button variant="outline" onClick={()=>abortHalftone.current?.abort()}>Cancelar halftone</Button>}
+                    {selected.progress != null && processingHalftone && <span className="text-sm tabular-nums">{Math.round(selected.progress*100)}%</span>}
                     {processingPhoto && !batchBusy && <Button variant="outline" onClick={() => abortPhoto.current?.abort()}>Cancelar recorte</Button>}
                     {selected.progress != null && (
                       <div className="h-1.5 w-48 overflow-hidden rounded-full bg-muted">
@@ -980,15 +1026,6 @@ export default function StudioWorkspace() {
                   <p className="text-xs tabular-nums">{targetWidth} × {(targetWidth * currentBox.heightPx / currentBox.widthPx).toFixed(2)} cm · {Math.max(1, Math.round(targetWidth / 2.54 * printPpi))} px de largura</p>}
                 {currentBox?.empty && <p role="alert" className="text-xs text-destructive">Imagem sem conteúdo visível. Restaure a arte.</p>}
                 <div className="flex flex-wrap gap-1">
-                  {lastStep && <Button size="sm" variant="outline" disabled={adjustmentDisabled}
-                    onClick={() => void setResult(selected.id, lastStep.resultBlob, {
-                      textLayer:lastStep.textLayer,solidAlpha:lastStep.solidAlpha,
-                      svg:lastStep.svg,vectorSource:lastStep.vectorSource,vectorPathCount:lastStep.vectorPathCount,
-                      halftoneSvg:lastStep.halftoneSvg,
-                      halftoneApplied:lastStep.halftoneApplied,
-                      screen:lastStep.screen,
-                      sourceWidth:lastStep.sourceWidth,cropped:lastStep.cropped,
-                    })}>Voltar uma etapa</Button>}
                   <Button variant="outline" size="sm" disabled={adjustmentDisabled || !!selected.screen || !!selected.svg || !!selected.halftoneSvg} onClick={() => void cropTransparency(selected)}>Recortar margens</Button>
                   <Button variant="ghost" size="sm" disabled={anyBusy} onClick={() => void resetResult(selected)}>Restaurar original</Button>
                 </div>
@@ -1209,8 +1246,13 @@ export default function StudioWorkspace() {
                 )}
 
                 <Button className="mt-3 w-full" variant="secondary" disabled={adjustmentDisabled || selected.halftoneApplied} onClick={() => runHalftone(selected)}>
-                  <CircleDot className="h-4 w-4" /> {selected.halftoneApplied ? 'Retícula aplicada · volte para ajustar' : 'Criar halftone'}
+                  <CircleDot className="h-4 w-4" /> {selected.halftoneApplied ? 'Halftone concluído' : 'Criar halftone'}
                 </Button>
+                {processingHalftone && <Button className="mt-2 w-full" variant="outline" onClick={()=>abortHalftone.current?.abort()}>Interromper processamento</Button>}
+                {selected.halftoneApplied && lastStep && <Button className="mt-2 w-full border-primary/60" variant="outline" disabled={adjustmentDisabled} onClick={()=>void undoStep()}>
+                  <Undo2 size={16}/> Desfazer halftone
+                </Button>}
+                {selected.halftoneApplied && !lastStep && <p className="mt-2 text-xs text-muted-foreground">Essa retícula antiga não tem etapa anterior salva. Use Restaurar original para começar de novo.</p>}
               </div>
 
               {/* Export / use */}

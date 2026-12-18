@@ -1,5 +1,10 @@
+import type { ContentBox } from "@/lib/trimImage"
 import type { TextLayer } from "./textPath"
 import type { View } from '../mockup/garments'
+
+export type StudioUndo = Pick<StudioAsset,
+  'resultBlob'|'previewBlob'|'resultBounds'|'textLayer'|'sourceWidth'|'cropped'|'solidAlpha'|'svg'|'vectorSource'|
+  'vectorPathCount'|'halftoneSvg'|'halftoneApplied'|'screen'|'width'|'height'>
 
 export interface StudioAsset {
   id: string
@@ -24,6 +29,9 @@ export interface StudioAsset {
   cropped: boolean
   /** Current processed result (starts equal to the upload). */
   resultBlob: Blob
+  previewBlob?: Blob
+  resultBounds?: ContentBox
+  undo?: StudioUndo
   resultUrl: string
   /** Last vectorization output, if any — downloadable as .svg for CorelDRAW. */
   svg: string | null

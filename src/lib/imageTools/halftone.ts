@@ -2,7 +2,6 @@
 // safe browser limits), preserves transparent pixels and exports a real PNG.
 // A lightweight SVG of the dots is also available for one-colour screens.
 
-import { canvasToBlob, loadImageFromBlob } from './imageUtils'
 
 export type HalftoneMode = 'mono' | 'cmyk'
 
@@ -179,11 +178,9 @@ function renderGrid({ width, height, spacing, angle, draw }: RenderGridOptions) 
  * responsible for its final ICC / ink separation.
  */
 export async function createHalftone(input: Blob, options: HalftoneOptions): Promise<HalftoneResult> {
-  const image = await loadImageFromBlob(input)
-  const dimensions = getHalftoneDimensions(image.naturalWidth, image.naturalHeight)
-  const source = document.createElement('canvas')
-  source.width = dimensions.width
-  source.height = dimensions.height
+  const image = await createImageBitmap(input)
+  const dimensions = getHalftoneDimensions(image.width, image.height)
+  const source = new OffscreenCanvas(dimensions.width, dimensions.height)
   const sourceContext = source.getContext('2d', { willReadFrequently: true })
   if (!sourceContext) throw new Error('Canvas 2D indisponível neste navegador.')
   sourceContext.imageSmoothingEnabled = true
@@ -191,9 +188,9 @@ export async function createHalftone(input: Blob, options: HalftoneOptions): Pro
   sourceContext.drawImage(image, 0, 0, dimensions.width, dimensions.height)
   const pixels = sourceContext.getImageData(0, 0, dimensions.width, dimensions.height).data
 
-  const output = document.createElement('canvas')
-  output.width = dimensions.width
-  output.height = dimensions.height
+  image.close()
+  source.width = source.height = 0
+  const output = new OffscreenCanvas(dimensions.width, dimensions.height)
   const context = output.getContext('2d', { alpha: true })
   if (!context) throw new Error('Canvas 2D indisponível neste navegador.')
   context.imageSmoothingEnabled = true
@@ -264,7 +261,8 @@ export async function createHalftone(input: Blob, options: HalftoneOptions): Pro
   // use the actual pixel dimensions, but Corel and common print workflows will
   // open the PNG at the expected 300 DPI size.
   const { changeDpiBlob } = await import('changedpi')
-  const png = await changeDpiBlob(await canvasToBlob(output, 'image/png'), 300)
+  const png = await changeDpiBlob(await output.convertToBlob({type:'image/png'}), 300)
+  output.width = output.height = 0
 
   return {
     blob: png,
