@@ -1,6 +1,6 @@
 import { calculateConsumption } from '@/lib/consumption'
 import ConsumptionSummary from './ConsumptionSummary'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Layers, Trash2 } from 'lucide-react'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { DISPLAY_PX_PER_CM, ZOOM_MAX, ZOOM_MIN } from '@/lib/constants'
@@ -10,16 +10,21 @@ import { pageWorkspaceHeightCm } from '@/lib/sheetDimensions'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import Ruler from './Ruler'
-import CanvasPage, { type SelectionInfo } from './CanvasPage'
+import type { SelectionInfo } from './CanvasPage'
 import CanvasToolbar from './CanvasToolbar'
 import { toast } from '@/hooks/use-toast'
-export default function CanvasWorkspace() {
+import ImageUploadZone from '@/components/sidebar/ImageUploadZone'
+
+const CanvasPage = lazy(() => import('./CanvasPage'))
+
+export default function CanvasWorkspace({ openQueue }: { openQueue: () => void }) {
+  const images = useGangSheetStore(s => s.images)
+  const packing = useGangSheetStore(s => !!s.packingProgress)
   const pages = useGangSheetStore((s) => s.pages)
   const maxHeightCm = useGangSheetStore((s) => s.maxHeightCm)
   const canvasWidthCm = useGangSheetStore((s) => s.canvasWidthCm)
   const zoom = useGangSheetStore((s) => s.zoom)
   const setZoom = useGangSheetStore((s) => s.setZoom)
-  const generateLayout = useGangSheetStore((s) => s.generateLayout)
   const removePlacedItem = useGangSheetStore((s) => s.removePlacedItem)
   const movePlacedItem = useGangSheetStore((s) => s.movePlacedItem)
   const addPage = useGangSheetStore((s) => s.addPage)
@@ -145,17 +150,11 @@ export default function CanvasWorkspace() {
     [removePage]
   )
 
-  const handleRegenerate = useCallback(async () => {
-    try { if (await generateLayout()) setSelection(null) } catch (error) {
-      toast({ variant: 'destructive', title: 'Falha ao otimizar', description: error instanceof Error ? error.message : 'Tente novamente.' })
-    }
-  }, [generateLayout])
-
   const handleZoomFit = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
     // Fit the sheet width (plus ruler + padding) into the viewport.
-    const available = el.clientWidth - DISPLAY_PX_PER_CM - 80
+    const available = el.clientWidth - 40
     const fit = available / (canvasWidthCm * DISPLAY_PX_PER_CM)
     setZoom(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, fit)))
   }, [setZoom, canvasWidthCm])
@@ -242,7 +241,6 @@ export default function CanvasWorkspace() {
           selection={selection}
           onDeleteSelected={handleDeleteSelected}
           onDuplicateSelected={handleDuplicateSelected}
-          onRegenerate={handleRegenerate}
           pageIndices={pages.map(page => page.index)}
           onAddPage={handleAddPage}
           onMoveSelected={handleMoveSelected}
@@ -251,42 +249,21 @@ export default function CanvasWorkspace() {
 
       <div ref={scrollRef} className="workspace-bg flex-1 overflow-auto">
         {visiblePages.length === 0 ? (
-          <div className="flex h-full items-center justify-center p-8">
-            <div className="fbs-empty-state flex max-w-md flex-col items-center gap-4 rounded-3xl border border-dashed bg-card/50 px-8 py-10 text-center">
-              <div className="glow-primary flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                <Layers className="h-7 w-7" />
+          <div className="flex min-h-full flex-col items-center justify-center gap-4 p-5 text-center">
+            {!images.length ? <ImageUploadZone onAdded={openQueue} /> : <>
+              <div className="flex max-w-full flex-wrap justify-center gap-2">
+                {images.slice(0, 5).map(image => <img key={image.id} alt={image.file.name}
+                  src={image.previewUrl} className="h-20 w-20 rounded-lg border bg-slate-300 object-contain p-1" />)}
               </div>
-              <p className="fbs-kicker -mb-2">Fluxo de produção</p>
-              <p className="text-base font-semibold text-foreground">Sua folha aparece aqui</p>
-              <ol className="w-full space-y-2 text-left text-xs text-muted-foreground">
-                <li className="flex gap-2">
-                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-foreground">
-                    1
-                  </span>
-                  Envie imagens (PNG, JPG, WebP) na barra lateral
-                </li>
-                <li className="flex gap-2">
-                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-foreground">
-                    2
-                  </span>
-                  Defina quantidade e largura de cada arte
-                </li>
-                <li className="flex gap-2">
-                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-foreground">
-                    3
-                  </span>
-                  Clique em "Otimizar encaixe" para montar a folha de {canvasWidthCm}cm
-                </li>
-              </ol>
-              <p className="text-xs text-muted-foreground">
-                Depois é só puxar, mover e girar cada arte.
-              </p>
-            </div>
+              <h2 className="font-semibold">{packing ? 'Otimizando encaixe…' : 'Confira as quantidades e as larguras'}</h2>
+              {!packing && <p className="hidden text-sm text-muted-foreground md:block">Clique em <strong>Otimizar encaixe</strong> para montar a folha.</p>}
+              <Button onClick={openQueue} className="md:hidden">Abrir fila</Button>
+            </>}
           </div>
         ) : (
           <div
             ref={contentRef}
-            className="mx-auto flex w-fit min-w-full flex-col items-center gap-10 p-8 md:px-16"
+            className="mx-auto flex w-fit min-w-full flex-col items-center gap-6 p-4"
           >
             {visiblePages.map((page) => {
               const sheetHeightCm = pageWorkspaceHeightCm(page, maxHeightCm)
@@ -294,17 +271,18 @@ export default function CanvasWorkspace() {
               const eff = consumption.efficiency / 100
               const effVariant = eff >= 0.7 ? 'success' : eff >= 0.4 ? 'secondary' : 'warning'
               return (
-                <div key={page.index} className="flex flex-col">
-                  <div className="fbs-tool-card mb-2 flex w-full items-center justify-between gap-4 rounded-xl border bg-card/70 px-3 py-1.5">
+                <div key={page.index} className="flex flex-col" style={{ width: Math.ceil(canvasWidthCm * pxPerCm) }}>
+                  <div className="fbs-tool-card mb-2 flex w-full flex-wrap items-center justify-between gap-1 rounded-xl border bg-card/70 px-3 py-1.5">
                     <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground/80">
                       <Layers className="h-3.5 w-3.5 text-muted-foreground" />
-                      Página {page.index + 1} · {page.items.length} arte(s)
+                      Folha {page.index + 1} · {page.items.length} {page.items.length === 1 ? 'estampa' : 'estampas'}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] text-muted-foreground">
-                        {canvasWidthCm}cm × {sheetHeightCm.toFixed(1)}cm · usado{' '}
-                        {consumption.lengthCm.toFixed(2)}cm
+                        {canvasWidthCm} × {sheetHeightCm.toLocaleString('pt-BR')} cm · usado{' '}
+                        {consumption.lengthCm.toLocaleString('pt-BR', {maximumFractionDigits: 2})} cm
                       </span>
+                      {visiblePages.length > 1 && <>
                       <Badge variant={effVariant} title="Área estimada pelos contornos das artes sobre o filme usado">
                         {Math.round(eff * 100)}% aproveitado
                       </Badge>
@@ -313,6 +291,7 @@ export default function CanvasWorkspace() {
                           {consumption.cost.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                         </Badge>
                       )}
+                      </>}
                       <Button
                         variant="ghost"
                         size="icon"
@@ -326,6 +305,7 @@ export default function CanvasWorkspace() {
                   </div>
                   <div className={`relative overflow-hidden rounded-xl shadow-xl ring-1 ${dropTarget?.pageIndex === page.index ? 'ring-4 ring-primary' : 'ring-black/10 dark:ring-white/10'}`}>
                     <Ruler orientation="horizontal" lengthCm={canvasWidthCm} pxPerCm={pxPerCm} />
+                    <Suspense fallback={<p className="p-4 text-sm">Abrindo prévia…</p>}>
                     <CanvasPage
                       page={page}
                       canvasWidthCm={canvasWidthCm}
@@ -336,6 +316,7 @@ export default function CanvasWorkspace() {
                       onArtDrag={setDrag}
                       onArtDrop={handleArtDrop}
                     />
+                    </Suspense>
                     {dropTarget?.pageIndex === page.index && (() => {
                       const box = rotatedAabbCm(dropTarget.item.widthCm, dropTarget.item.heightCm, dropTarget.item.angle)
                       return <div className="pointer-events-none absolute rounded border-2 border-dashed border-primary bg-primary/15"

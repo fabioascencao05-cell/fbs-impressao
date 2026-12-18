@@ -1,3 +1,4 @@
+import { useEditorKeys } from '@/hooks/useEditorKeys'
 import { approvalViews } from './proofLayout'
 import { memo, useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
@@ -6,6 +7,7 @@ import { ArrowDownToLine, ArrowRight, Copy, ImagePlus, Redo2, Shirt, Trash2, Typ
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from '@/hooks/use-toast'
+import { importToSheet } from '@/store/sheetDraft'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText, rasterForRetouch, shapeArtwork } from './artwork'
 import { cameraPercent, distributeLayers, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement } from './physicalScene'
@@ -126,7 +128,6 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   }
 
   const navigate = useNavigate()
-  const addImages = useGangSheetStore(state => state.addImages)
   const [draft, setDraft] = useState(newDraft)
   const transferGroup = `${draft.id}:${draft.garment}`
   const projectGroups = Object.keys(GARMENTS).map(garment => `${draft.id}:${garment}`)
@@ -498,10 +499,10 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
       const accepted: typeof batch = []
       const rejected: string[] = []
       for (const file of files) {
-        try { accepted.push({ art: await importArtwork(file), face: '' }) }
+        try { accepted.push({ art: await importArtwork(file), face: files.length === 1 ? view : '' }) }
         catch (error) { rejected.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`) }
       }
-      if (accepted.length) setLeftPanel('art')
+      setLeftPanel('art')
       setBatch(previous => [...previous, ...accepted])
       setImportErrors(rejected)
     })
@@ -520,6 +521,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     })
     commit({ ...draft, layers: [...draft.layers, ...layers] })
     setBatch([])
+    setLeftPanel(null)
     setView(layers[0].view)
     selectLayer(layers[0])
   }
@@ -593,8 +595,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
     clearTextSelection()
   }, [draft, clearTextSelection])
 
-  useEffect(() => {
-    function key(event: KeyboardEvent) {
+  useEditorKeys(event => {
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select'))) return
       if (busy || retouch || artEditor || event.defaultPrevented || event.isComposing || drag.current || pan.current) return
       if (event.key === 'Escape') { setExpanded(false); setPanMode(false); return }
@@ -623,10 +624,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
         event.preventDefault()
         undo(event.shiftKey)
       }
-    }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  }, [busy, retouch, artEditor, undo, selected, removeLayer, draft, pendingText, dimensions, measurements, view, ownPhoto, lockedIds])
+  })
 
   function startDrag(event: PointerEvent<SVGElement>, layer: Layer, scale = false) {
     if (lockedIds.includes(layer.id) || hiddenIds.includes(layer.id) || drag.current || pan.current || panMode || !event.isPrimary || event.button !== 0 || busy || (pendingText && layer.id !== activeId)) return
@@ -742,7 +740,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           transferFingerprint: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join(''),
         }
       }))
-      const { added } = await addImages([], prepared, projectGroups)
+      const { added } = await importToSheet([], prepared, projectGroups)
       if (added !== parts.length) throw new Error('O lote não entrou na fila. Confira as artes e as medidas antes de tentar novamente.')
       toast({ title: 'Artes na fila', description: added ? `${added * draft.quantity} estampas em ${added} vista(s). Confira a fila e otimize o encaixe.` : 'As estampas deste mockup saíram da fila.' })
       navigate('/montar')
@@ -765,10 +763,15 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
   return (
     <main ref={workspaceRef} className="mockup-workspace">
       <div className="mockup-heading">
-        <div><h1>Mockup de Camiseta <span className="mockup-release">Editor gráfico · v17.3</span></h1><p>{!loaded ? 'Carregando rascunho…' : storageFailed ? 'Rascunho indisponível neste navegador' : 'Rascunho neste navegador'}</p></div>
+        <div className="mockup-inline flex-wrap">
+          <h1>{draft.title || GARMENTS[draft.garment].label} · {draft.quantity} un.</h1>
+          <span className="mockup-save-state" role="status">{!loaded ? 'Carregando projeto…' : storageFailed ? 'Falha ao salvar neste navegador' : saving ? 'Salvando projeto…' : 'Salvo neste navegador'}</span>
+        </div>
         <div className="mockup-heading-actions">
           {!!batch.length && <small>Indique os locais e adicione as artes à peça antes de enviar.</small>}
           {pendingText && <small>Atualize o texto para enviar.</small>}
+          <Button size="sm" variant="outline" disabled={disabled} onClick={() => fileRef.current?.click()}><ImagePlus size={16} /> Importar arte</Button>
+          <Button size="sm" variant="outline" aria-label="Abrir biblioteca de fontes" disabled={disabled} onClick={() => setLeftPanel('art')}><Type size={16} /> Texto e fontes</Button>
           <Button size="sm" variant="outline" disabled={locked || tabs.names.length >= 100} onClick={() => changeCount(tabs.names.length + 1, true)}>+ Novo mockup</Button>
           <Button size="sm" disabled={disabled || pendingText || !!batch.length || (!draft.layers.length && !hasQueuedTransfer)} onClick={() => warnings.length ? sheetDialog.current?.showModal() : sendToSheet()}>
             {!draft.layers.length && hasQueuedTransfer ? 'Retirar artes do projeto da folha' : 'Enviar para Montar Folha'} <ArrowRight className="ml-2 h-4 w-4" />
@@ -776,7 +779,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
         </div>
       </div>
 
-      <fieldset className="order-bar" disabled={locked}>
+      {tabs.names.length > 1 && <fieldset className="order-bar" disabled={locked}>
         <label>Mockups abertos
           <select value={tabs.count} onChange={e => changeCount(Number(e.target.value))}>
             {Array.from({ length: 100 }, (_, i) => <option key={i} value={i+1}>{i+1}</option>)}
@@ -786,8 +789,8 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           <button key={i} type="button" aria-pressed={tabs.active === i} onClick={() => update({ ...tabs, active: i })}>
             <b>{String(i+1).padStart(2, '0')}</b><span>{title || 'Mockup ' + (i+1)}</span>
           </button>)}</div>
-        <small>{batch.length ? 'Adicione ou remova as artes pendentes.' : pendingText || (!selected?.text && textValue.trim()) ? 'Insira ou limpe o texto pendente.' : 'Reduzir a quantidade só oculta abas. Cada pedido é salvo e exportado separadamente.'}</small>
-      </fieldset>
+        <small>Reduzir a quantidade só oculta abas.</small>
+      </fieldset>}
       <fieldset disabled={disabled} className="mockup-grid mockup-docked" data-left={leftPanel ?? 'closed'} data-right={rightPanel ?? 'closed'}>
         <aside className="mockup-controls mockup-left">
           <nav className="mockup-tool-rail" aria-label="Ferramentas de desenho">
@@ -796,13 +799,14 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             <button type="button" title="Cores da peça" aria-label="Cores da peça" aria-pressed={leftPanel==='colors'} onClick={()=>setLeftPanel(p=>p==='colors'?null:'colors')}><Palette size={19}/></button>
             <button type="button" title="Importar artes e texto" aria-label="Importar artes e texto" aria-pressed={leftPanel==='art'} onClick={()=>setLeftPanel(p=>p==='art'?null:'art')}><ImagePlus size={19}/></button>
             <div className="mockup-rail-divider"/>
-            <button type="button" title="Editar arte individual" aria-label="Editar arte individual" disabled={!selected || pendingText} onClick={()=>setArtEditor(true)}><PenTool size={19}/></button>
+            {selected && <>
             <button type="button" title="Cortar retangular" aria-label="Cortar retangular" disabled={!selected || pendingText} onClick={()=>openRetouch('box')}><Crop size={19}/></button>
             <button type="button" title="Recorte circular" aria-label="Recorte circular" disabled={!selected || pendingText} onClick={()=>openRetouch('circle')}><Circle size={19}/></button>
             <button type="button" title="Recorte livre" aria-label="Recorte livre" disabled={!selected || pendingText} onClick={()=>openRetouch('polygon')}><PenTool size={19}/></button>
             <button type="button" title="Borracha" aria-label="Borracha" disabled={!selected || pendingText} onClick={()=>openRetouch('erase')}><Eraser size={19}/></button>
             <button type="button" title="Pintar imagem" aria-label="Pintar imagem" disabled={!selected || pendingText} onClick={()=>openRetouch('paint')}><Paintbrush size={19}/></button>
             <div className="mockup-rail-divider"/>
+            </>}
             <button type="button" title="Criar círculo" aria-label="Criar círculo" disabled={pendingText} onClick={()=>insertShape('circle')}><Circle size={19} fill="currentColor"/></button>
             <button type="button" title="Criar quadrado" aria-label="Criar quadrado" disabled={pendingText} onClick={()=>insertShape('square')}><Square size={19} fill="currentColor"/></button>
             <button type="button" title="Criar retângulo" aria-label="Criar retângulo" disabled={pendingText} onClick={()=>insertShape('rectangle')}><RectangleHorizontal size={19} fill="currentColor"/></button>
@@ -830,8 +834,6 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               </select>
             </label>}
             <NumberField title="Quantidade de camisetas" integer min={1} max={10000} value={draft.quantity} onChange={quantity => commit({ ...draft, quantity })} />
-            <details className="mockup-details">
-              <summary>Medidas de referência</summary>
             <label className="mockup-field"><span>Tamanho FBS</span>
               <select value={chartSize(draft.garment, measurements) ?? ''} onChange={event => {
                 const grade: Record<string, readonly [number, number]> = SIZE_CHART[draft.garment]
@@ -843,6 +845,8 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
                 {Object.entries(SIZE_CHART[draft.garment]).map(([name,[w,h]]) => <option value={name} key={name}>{name} · {w} × {h} cm</option>)}
               </select>
             </label>
+            <details className="mockup-details">
+              <summary>Medidas de referência</summary>
               <p>A grade indica a peça de produção. A foto usa a base padrão do corte. As medidas da arte são mantidas.</p>
               <div className="mockup-pair">
                 <NumberField title="Largura (cm)" min={20} max={110} value={measurements.width} onChange={width => updateMeasurement('width', width)} />
@@ -911,7 +915,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             }} />
             <Button variant="outline" className="w-full justify-start gap-2" onClick={() => fileRef.current?.click()}><ImagePlus size={17} /> Importar artes</Button>
             {batch.map((item, index) => <div key={index} className="mockup-inline">
-              <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(item.art.artwork)}`} width={36} height={36} alt="" />
+              <div className="w-9"><ArtThumbnail svg={item.art.artwork} /></div>
               <label className="mockup-field"><span>{item.art.name}</span>
                 <select aria-label={`Local de ${item.art.name}`} value={item.face} onChange={event => setBatch(previous => previous.map((row, i) => i === index ? { ...row, face: event.target.value as View | '' } : row))}>
                   <option value="">Indicar local</option>
@@ -951,36 +955,34 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
         </aside>
 
         <section className={'mockup-stage' + (expanded ? ' mockup-stage-expanded' : '')}>
-          <span className="mockup-save-state" role="status">{!loaded ? 'Carregando projeto…' : storageFailed ? 'Falha ao salvar neste navegador' : saving ? 'Salvando projeto…' : 'Salvo neste navegador'}</span>
           <div className="mockup-stage-bar">
             <div className="mockup-mode" aria-label="Tipo de prévia">
               <button type="button" aria-pressed={!modeled} onClick={() => commit({ ...draft, modeled: false })}><Shirt size={15} /> Estúdio</button>
               <button type="button" aria-pressed={modeled && !female} onClick={() => commit({ ...draft, modeled: true, femaleModel: false })}><UserRound size={15} /> {draft.garment === 'basic' ? 'Homem' : 'Com modelo'}</button>
               {draft.garment === 'basic' && <button type="button" aria-pressed={modeled && female} onClick={() => commit({ ...draft, modeled: true, femaleModel: true })}><UserRound size={15} /> Mulher</button>}
             </div>
-            <div className="mockup-inline">
-              <button type="button" className="mockup-icon" title="Desfazer" aria-label="Desfazer" disabled={!history.current.length} onClick={() => undo()}><Undo2 size={17} /></button>
-              <button type="button" className="mockup-icon" title="Refazer" aria-label="Refazer" disabled={!future.current.length} onClick={() => undo(true)}><Redo2 size={17} /></button>
-            </div>
-          </div>
           <div className="mockup-views" aria-label="Vistas da camiseta">
             {VIEW_KEYS.map(face => <button type="button" key={face} aria-pressed={face === view} onClick={() => changeView(face)}>
               {VIEWS[face]} {draft.layers.some(layer => layer.view === face) && <span aria-label="com arte">•</span>}
             </button>)}
           </div>
-          <div className="mockup-art-access" role="group" aria-label="Editor e exportação individual">
-            <label><span>Arte para editar</span><select aria-label="Escolher arte para editar" value={selected?.id ?? ''} disabled={pendingText} onChange={event=>{
+            <div className="mockup-inline">
+              <button type="button" className="mockup-icon" title="Desfazer" aria-label="Desfazer" disabled={!history.current.length} onClick={() => undo()}><Undo2 size={17} /></button>
+              <button type="button" className="mockup-icon" title="Refazer" aria-label="Refazer" disabled={!future.current.length} onClick={() => undo(true)}><Redo2 size={17} /></button>
+            </div>
+          </div>
+          {!!draft.layers.length && <div className="mockup-art-access" role="group" aria-label="Editor e exportação individual">
+            <label><select aria-label="Escolher arte para editar" value={selected?.id ?? ''} disabled={pendingText} onChange={event=>{
               const layer=draft.layers.find(l=>l.id===event.target.value && !lockedIds.includes(l.id) && !hiddenIds.includes(l.id));
               if(layer){setView(layer.view);applySelection(layer);setPanMode(false)}else clearTextSelection()
             }}><option value="">Selecione uma arte</option>{draft.layers.filter(l=>!lockedIds.includes(l.id)&&!hiddenIds.includes(l.id)).map(l=><option key={l.id} value={l.id}>{VIEWS[l.view]} · {l.name}</option>)}</select></label>
+            {selected && <>
             <button type="button" className="mockup-art-primary" disabled={!selected || pendingText} onClick={()=>setArtEditor(true)}><PenTool size={17}/> EDITAR / BAIXAR ARTE</button>
             <button type="button" disabled={!selected||locked} onClick={()=>{if(selected){passLayerToGraphic(selected,orderKey);navigate("/editor")}}}>Editar fora do mockup</button>
-            <button type="button" disabled={locked} onClick={()=>navigate("/editor")}>Mesa de desenho</button>
-            <button type="button" aria-label="Abrir biblioteca de fontes" onClick={()=>setLeftPanel('art')}><Type size={17}/> Fontes</button>
-            {!selected && <small>Escolha uma arte acima ou clique nela na camiseta. Importe uma se ainda não houver.</small>}
-          </div>
+            </>}
+          </div>}
           <div className="mockup-zoom" role="group" aria-label="Zoom do mockup">
-            <button type="button" className="zoom-art" disabled={!selected || zoomLocked} onClick={() => zoomAt('fit')}>Ampliar arte</button>
+            {selected && <button type="button" className="zoom-art" disabled={zoomLocked} onClick={() => zoomAt('fit')}>Ampliar arte</button>}
             <button type="button" aria-label="Diminuir zoom" disabled={zoomLocked} onClick={() => zoomAt(zoom / 1.25)}>−</button>
             <input type="range" aria-label="Zoom" min="50" max="1200" step="10" value={zoom} disabled={zoomLocked} onChange={e => zoomAt(Number(e.target.value))} />
             <button type="button" aria-label="Aumentar zoom" disabled={zoomLocked} onClick={() => zoomAt(zoom * 1.25)}>+</button>
@@ -989,15 +991,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             <button type="button" aria-pressed={zoomLocked} title="Bloquear a roda do mouse e controles de ampliação" onClick={()=>setZoomLocked(v=>!v)}>{zoomLocked?<Lock size={14}/>:<Unlock size={14}/>} {zoomLocked?'Destravar zoom':'Travar zoom'}</button>
             <button type="button" aria-pressed={panMode} onClick={() => setPanMode(value => !value)}>{panMode ? 'Mão ativa' : 'Mão / mover tela'}</button>
             <button type="button" aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Sair da tela cheia' : 'Tela cheia'}</button>
-          </div>
-          <div className="mockup-editor-tools" role="group" aria-label="Ferramentas do editor">
-            <button type="button" aria-pressed={!panMode} onClick={() => setPanMode(false)}>Seleção</button>
-            <button type="button" aria-pressed={rulers} onClick={() => setRulers(value => !value)}>Réguas cm</button>
-            <button type="button" aria-pressed={snap} onClick={() => setSnap(value => !value)}>Ímã central</button>
             <button type="button" aria-pressed={compareViews} onClick={() => setCompareViews(value => !value)}>Ver frente e costas</button>
-            {selected && <span>X {fmt(selected.x)} · Y {fmt(selected.y)} · {fmt(selected.width)} × {fmt(selected.width * selected.ratio)} cm · {fmt(selected.angle)}°</span>}
-
-
           </div>
           <div data-torso={!isSleeve(view) && !ownPhoto} ref={canvasRef} tabIndex={-1} className={`mockup-stage-canvas${draggingOver ? ' drop-active' : ''}`} style={{ overflow: 'auto', touchAction: panMode ? 'none' : 'pan-x pan-y' }} data-pan={panMode}
             onPointerDownCapture={startPan} onPointerMove={moveCanvas} onPointerUp={stopCanvas} onPointerCancel={stopCanvas} onLostPointerCapture={stopCanvas}
@@ -1012,6 +1006,13 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           {compareViews && !expanded && <div className="mockup-compare">{VIEW_KEYS.filter(face=>!isSleeve(face)||draft.layers.some(l=>l.view===face)).map(face => <button key={face} type="button" aria-pressed={view === face} onClick={() => changeView(face)}><span>{VIEWS[face]} {draft.layers.some(l=>l.view===face) ? "· com arte" : ""}</span><GarmentPreview draft={previewDraft} view={face} modeled={modeled} /></button>)}</div>}
           {modeled && fitted && <PhotoCalibrationPanel key={`${view}:${measurements.width}:${measurements.height}`} draft={draft} view={view}
             onSave={photo => commit({ ...draft, referencePhotos: { ...draft.referencePhotos, [view]: photo } })} />}
+          <details className="mockup-details mockup-options">
+            <summary>Guias, réguas e fundo das fotos</summary>
+            <div className="mockup-editor-tools">
+              <label><input type="checkbox" checked={guides} onChange={event => setGuides(event.target.checked)} /> Guias</label>
+              <button type="button" aria-pressed={rulers} onClick={() => setRulers(value => !value)}>Réguas cm</button>
+              <button type="button" aria-pressed={snap} onClick={() => setSnap(value => !value)}>Ímã central</button>
+            </div>
           <div className="mockup-paper-controls" aria-label="Fundo da apresentação">
             <label>Fundo das fotos <select aria-label="Fundo das fotos" value={[DEFAULT_BACKGROUND, '#ffffff', 'transparent'].includes(presentationBackground(draft)) ? presentationBackground(draft) : 'custom'} onChange={event => commit({ ...draft, presentationBackground: event.target.value === 'custom' ? '#e8dfd2' : event.target.value })}>
               <option value={DEFAULT_BACKGROUND}>Cinza</option><option value="#ffffff">Branco</option><option value="transparent">Transparente</option><option value="custom">Personalizado</option>
@@ -1027,32 +1028,38 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
             }}>Ajustar arte à {paper.format}</button>
             <small>Ative Guias para ver o quadro. Escolher a folha não redimensiona a arte. {fmt(paperSize(paper).w)} × {fmt(paperSize(paper).h)} cm.</small>
           </div>
+          </details>
           <footer className="mockup-stage-footer">
             {modeled && fitted && !ownPhoto && <span>Vista ilustrativa da polo. Cadastre a foto própria desta vista para mostrar a peça vestida.</span>}
             <span>Área de aplicação {fmt(dimensions.w)} × {fmt(dimensions.h)} cm</span>
-            <label><input type="checkbox" checked={guides} onChange={event => setGuides(event.target.checked)} /> Guias</label>
+            <span>Prévia ilustrativa · medidas da arte plana</span>
           </footer>
-          <p className="mockup-calibration-note">{ownPhoto ? 'Posição projetada a partir dos pontos marcados na foto. As dimensões de produção pertencem à arte plana.' : `Projeção fotográfica estimada. As medidas em cm pertencem à arte plana; a calibração final exige referências da peça FBS.${isSleeve(view) ? ' Detalhe lateral simulado, sem alterar a matriz.' : ''}`}</p>
         </section>
 
         <aside className="mockup-controls mockup-right">
           <nav className="mockup-right-tabs" aria-label="Painéis de propriedades">
-            <button type="button" aria-pressed={rightPanel==='edit'} title="Camadas e propriedades" onClick={()=>setRightPanel(p=>p==='edit'?null:'edit')}><Layers size={17}/><span>Camadas</span></button>
-            <button type="button" aria-pressed={rightPanel==='export'} title="Exportar" onClick={()=>setRightPanel(p=>p==='export'?null:'export')}><ArrowDownToLine size={17}/><span>Exportar</span></button>
+            <button type="button" aria-pressed={rightPanel==='edit'} aria-label="Camadas" title="Camadas e propriedades" onClick={()=>setRightPanel(p=>p==='edit'?null:'edit')}><Layers size={17}/><span>Camadas</span></button>
+            <button type="button" aria-pressed={rightPanel==='export'} aria-label="Exportar" title="Exportar" onClick={()=>setRightPanel(p=>p==='export'?null:'export')}><ArrowDownToLine size={17}/><span>Exportar</span></button>
             <button type="button" aria-label={rightPanel?'Recolher painel direito':'Abrir painel direito'} onClick={()=>setRightPanel(p=>p?null:'edit')}>{rightPanel?<PanelRightClose size={17}/>:<PanelRightOpen size={17}/>}</button>
           </nav>
           <div className="mockup-right-content" data-panel="edit">
-          <Card title={`Camadas · ${draft.layers.length} artes`}>
-            <p>Ocultar é apenas para editar: todas as artes continuam nos arquivos de aprovação e produção.</p>
+          {!draft.layers.length ? <Card title="Montar mockup">
+            <Button variant="outline" onClick={() => setLeftPanel('piece')}><Shirt size={16} /> Modelo e tamanho</Button>
+            <Button variant="outline" onClick={() => setLeftPanel('colors')}><Palette size={16} /> Cor da camiseta</Button>
+            <Button onClick={() => setLeftPanel('art')}><ImagePlus size={16} /> Artes e texto</Button>
+            <p>Arraste uma arte para a camiseta ou use Importar arte.</p>
+          </Card> : <Card title={`Camadas · ${draft.layers.length}`}>
+            {hiddenIds.length > 0 && <p className="mockup-warning">Artes ocultas também saem na aprovação e na impressão.</p>}
+            {currentLayers.length > 1 && <>
             <div className="mockup-presets">
               <button type="button" disabled={pendingText || currentLayers.filter(l => !lockedIds.includes(l.id) && !hiddenIds.includes(l.id)).length < 2} onClick={() => distributeCurrent('x')}>Distribuir horizontal</button>
               <button type="button" disabled={pendingText || currentLayers.filter(l => !lockedIds.includes(l.id) && !hiddenIds.includes(l.id)).length < 2} onClick={() => distributeCurrent('y')}>Distribuir vertical</button>
             </div>
-            <p>Distribui as artes visíveis e desbloqueadas desta vista, mantendo seus tamanhos.</p>
-            <div className="mockup-library">
+            </>}
+            {(allViews || currentLayers.length < draft.layers.length) && <div className="mockup-library">
               <button type="button" aria-pressed={!allViews} onClick={() => setAllViews(false)}>Nesta vista</button>
               <button type="button" aria-pressed={allViews} onClick={() => setAllViews(true)}>Todas ({draft.layers.length})</button>
-            </div>
+            </div>}
             {isSleeve(view) && <p>O lado é o de quem veste a peça.</p>}
             {!currentLayers.length && !allViews && <p>Sem estampa em {VIEWS[view].toLowerCase()}.</p>}
             {(allViews ? draft.layers : currentLayers).map(layer => <div key={layer.id} className="mockup-asset">
@@ -1061,16 +1068,18 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
                 <ArtThumbnail svg={layer.artwork} />
                 <span>{allViews && <strong>{VIEWS[layer.view]} · </strong>}{layer.name}</span>
               </button>
-              <button type="button" className="mockup-trash" aria-label={`Excluir ${layer.name} de ${VIEWS[layer.view]}`}
+              <button type="button" className="mockup-trash" title="Excluir arte" aria-label={`Excluir ${layer.name} de ${VIEWS[layer.view]}`}
                 disabled={lockedIds.includes(layer.id) || (pendingText && layer.id !== activeId)} onClick={() => removeLayer(layer.id)}><Trash2 size={16} /></button>
               <div className="mockup-layer-actions">
                 <button type="button" disabled={pendingText} aria-pressed={hiddenIds.includes(layer.id)} onClick={() => { setHiddenIds(ids => ids.includes(layer.id) ? ids.filter(id => id !== layer.id) : [...ids, layer.id]); if (activeId === layer.id) clearTextSelection() }}>{hiddenIds.includes(layer.id) ? 'Mostrar' : 'Ocultar'}</button>
                 <button type="button" disabled={pendingText} aria-pressed={lockedIds.includes(layer.id)} onClick={() => { setLockedIds(ids => ids.includes(layer.id) ? ids.filter(id => id !== layer.id) : [...ids, layer.id]); if (activeId === layer.id) clearTextSelection() }}>{lockedIds.includes(layer.id) ? 'Desbloquear' : 'Bloquear'}</button>
+                {draft.layers.filter(item => item.view === layer.view).length > 1 && <>
                 <button type="button" aria-label="Trazer camada à frente" disabled={pendingText || lockedIds.includes(layer.id)} onClick={() => { const layers = moveLayerOrder(draft.layers, layer.id, 1); if (layers !== draft.layers) commit({ ...draft, layers }) }}>↑</button>
                 <button type="button" aria-label="Enviar camada para trás" disabled={pendingText || lockedIds.includes(layer.id)} onClick={() => { const layers = moveLayerOrder(draft.layers, layer.id, -1); if (layers !== draft.layers) commit({ ...draft, layers }) }}>↓</button>
+                </>}
               </div>
             </div>)}
-            {draft.layers.length > 0 && <button type="button" className="mockup-clear" disabled={pendingText || lockedIds.some(id => draft.layers.some(l => l.id === id))}
+            {draft.layers.length > 1 && <button type="button" className="mockup-clear" disabled={pendingText || lockedIds.some(id => draft.layers.some(l => l.id === id))}
               onClick={() => {
                 if (!window.confirm(`Remover as ${draft.layers.length} artes de todas as vistas? O Studio e a fila DTF serão preservados.`)) return
                 commit({ ...draft, layers: [] })
@@ -1081,19 +1090,13 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
                 const clone = { ...selected, id: crypto.randomUUID(), x: selected.x + 1, y: selected.y + 1 }
                 commit({ ...draft, layers: [...draft.layers, clone] })
                 selectLayer(clone)
-              }}><Copy size={15} /></Button>
-              <Button variant="ghost" size="sm" aria-label="Remover camada" aria-keyshortcuts="Delete" title="Remover camada (Delete)" onClick={() => removeLayer(selected.id)}><Trash2 size={15} /> Delete</Button>
+              }}><Copy size={15} /> Duplicar</Button>
               {editText && <Button variant="ghost" size="sm" onClick={() => pendingText ? addText(true, clearTextSelection) : clearTextSelection()}>Novo texto</Button>}
             </div>}
-          </Card>
+          </Card>}
 
           {selected && <Card key={selected.id} title="Medida e posição">
-            <Button size="sm" disabled={pendingText} onClick={()=>setArtEditor(true)}>Editar / baixar arte selecionada</Button>
-            <div className="mockup-presets" aria-label="Editar imagem">
-              <button type="button" disabled={pendingText} onClick={()=>openRetouch('box')}>Cortar</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('circle')}>Cortar círculo</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('polygon')}>Corte livre</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('erase')}>Borracha</button><button type="button" disabled={pendingText} onClick={()=>openRetouch('paint')}>Pintar</button>
-            </div>
             {selected.shape && <label className="mockup-inline">Cor da forma <input type="color" aria-label="Cor da forma selecionada" value={selected.shapeColor ?? '#202025'} onChange={e=>{if(selected.shape)patchLayer(shapeArtwork(selected.shape,e.target.value))}}/></label>}
-            <p>Setas movem 1 mm; Shift + setas, 1 cm. Ctrl+D duplica. Medidas da área visível da arte, sem margens transparentes. Branco e preto também contam como impressão.</p>
             <label className="mockup-field"><span>Local da arte</span>
               <select value={view} onChange={event => {
                 const face = event.target.value as View
@@ -1115,12 +1118,15 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               <NumberField title="Rotação (°)" min={-360} max={360} value={selected.angle} onChange={angle => patchLayer({ angle })} />
             </div>
             {!selected.text && <>
+              <details className="mockup-details">
+                <summary>Ajustar margens transparentes</summary>
               <label className="mockup-field"><span>Limite do recorte visível</span><select aria-label="Limite do recorte visível" value={selected.trimAlpha ?? 0} onChange={event => {
                 const alpha = Number(event.target.value)
                 void action('Conferindo área visível…', async () => patchLayer(await reframeArtwork(selected, alpha)))
               }}><option value="0">Preservar todos os pixels visíveis</option><option value="8">Ignorar resíduos abaixo de 3% nas bordas</option><option value="24">Ignorar resíduos abaixo de 9% nas bordas</option></select></label>
               <Button variant="outline" size="sm" onClick={() => void action('Conferindo área visível…', async () => patchLayer(await reframeArtwork(selected, selected.trimAlpha ?? 0)))}>Recalcular área visível</Button>
-              <p>O recorte mantém a largura informada e recalcula a altura proporcional. O original é preservado; use Desfazer para voltar.</p>
+              <p>O recorte mantém a largura e ajusta a altura proporcionalmente. Use Desfazer para voltar.</p>
+              </details>
               {selected.trimWarning && <p className="mockup-warning">{selected.trimWarning}</p>}
             </>}
             <div className="mockup-presets">
@@ -1138,6 +1144,7 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
           </Card>}
 
           </div><div className="mockup-right-content" data-panel="export"><Card title="Exportar">
+            {(warnHere || warnings.length > 0) && <p className="mockup-warning" role="status">Ajuste a posição ou a medida em {[...new Set(warnings.map(layer => VIEWS[layer.view]))].join(', ')}. Há artes fora da área ou sobre a abertura da polo.</p>}
             {nearEdge && <p role="status" className="mockup-warning">Arte próxima à borda da foto padrão. Confira se a prévia mostra a estampa inteira. A matriz DTF mantém a medida original.</p>}
             <label className="mockup-field"><span>Apresentação</span><select aria-label="Apresentação" value={audience} onChange={event => setAudience(event.target.value as ProofAudience)}>
               <option value="client">Aprovação do cliente</option><option value="designer">Ficha do designer</option>
@@ -1181,14 +1188,15 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               const proof = await renderApproval(draft, modeled, audience)
               setApproval({ proof, url: URL.createObjectURL(proof.png) })
             })}>Prévia da prancha completa</Button>
+            <details className="mockup-details"><summary>Outros formatos e resolução</summary>
             <label className="mockup-field"><span>Outros formatos</span><select aria-label="Outros formatos" value={format} onChange={event => setFormat(event.target.value as Format)}>
               {ART_FORMATS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select></label>
             {format.startsWith('print') && <label className="mockup-field"><span>Resolução de produção</span><select aria-label="Resolução de produção" value={ppi} onChange={event => setPpi(Number(event.target.value))}>
               <option value={300}>300 PPI</option><option value={600}>600 PPI</option>
             </select></label>}
-            {(warnHere || warnings.length > 0) && <p className="mockup-warning" role="status">Ajuste a posição ou a medida em {[...new Set(warnings.map(layer => VIEWS[layer.view]))].join(', ')}. Há artes fora da área ou sobre a abertura da polo.</p>}
             <Button variant="outline" className="w-full gap-2" disabled={pendingText || !!batch.length || exportBlocked} onClick={exportFile}><ArrowDownToLine size={16} /> Baixar arquivo</Button>
+            </details>
             <Button variant="ghost" size="sm" disabled={locked || tabs.names.length >= 100} onClick={() => void action('Duplicando…', async () => {
               const copy = { ...draft, id: crypto.randomUUID(), title: (draft.title || 'Mockup') + ' (variante)', revision: 1, updatedAt: Date.now() }
               await saveDraft(copy, 'order:' + tabs.names.length)

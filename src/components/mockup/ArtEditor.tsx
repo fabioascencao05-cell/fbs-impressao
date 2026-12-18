@@ -1,5 +1,5 @@
 
-import {useEffect,useRef,useState,type PointerEvent} from 'react'
+import {useCallback,useMemo,useEffect,useRef,useState,type PointerEvent} from 'react'
 import {Hand,ZoomIn,ZoomOut,Lock,Unlock,Download,Paintbrush,Crop,PenTool,Eraser,Circle} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {artUrl,vectorColors,recolorVector,downloadSelectedArtwork} from './artwork'
@@ -23,11 +23,12 @@ export default function ArtEditor({layer,garment,onClose,onApply,onRetouch}:{lay
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const vector=layer.pixels===undefined && !layer.rasterInSvg
-  const colors=vector?vectorColors(art):[]
+  const colors=useMemo(()=>vector?vectorColors(art):[],[art,vector])
+  const preview=useMemo(()=>artUrl(art),[art])
   const changed=art!==layer.artwork
   useEffect(()=>{const d=modal.current!;d.showModal();return()=>d.close()},[])
-  function step(value:number){if(!locked)setZoom(Math.min(1200,Math.max(25,Math.round(value))))}
-  useEffect(()=>{const el=stage.current;if(!el)return;const wheel=(e:WheelEvent)=>{if(locked){if(e.ctrlKey||e.metaKey)e.preventDefault();return}e.preventDefault();step(zoom*(e.deltaY<0?1.2:1/1.2))};el.addEventListener('wheel',wheel,{passive:false});return()=>el.removeEventListener('wheel',wheel)},[zoom,locked])
+  const step=useCallback((value:number)=>{if(!locked)setZoom(Math.min(1200,Math.max(25,Math.round(value))))},[locked])
+  useEffect(()=>{const el=stage.current;if(!el)return;const wheel=(e:WheelEvent)=>{if(locked){if(e.ctrlKey||e.metaKey)e.preventDefault();return}e.preventDefault();step(zoom*(e.deltaY<0?1.2:1/1.2))};el.addEventListener('wheel',wheel,{passive:false});return()=>el.removeEventListener('wheel',wheel)},[zoom,locked,step])
   function reset(){setZoom(100);if(stage.current){stage.current.scrollLeft=0;stage.current.scrollTop=0}}
   function down(e:PointerEvent<HTMLDivElement>){if(!(hand&&e.button===0)&&e.button!==1)return;e.preventDefault();const el=e.currentTarget;el.setPointerCapture(e.pointerId);pan.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:el.scrollLeft,top:el.scrollTop}}
   function move(e:PointerEvent<HTMLDivElement>){const p=pan.current;if(!p||p.id!==e.pointerId)return;e.currentTarget.scrollLeft=p.left+p.x-e.clientX;e.currentTarget.scrollTop=p.top+p.y-e.clientY}
@@ -60,7 +61,7 @@ export default function ArtEditor({layer,garment,onClose,onApply,onRetouch}:{lay
     </nav>
     <div className="fbs-art-body">
       <div ref={stage} className="fbs-art-stage" data-hand={hand} onPointerDown={down} onPointerMove={move} onPointerUp={()=>{pan.current=undefined}} onLostPointerCapture={()=>{pan.current=undefined}}>
-        <div className="fbs-art-sheet" style={{width:Math.max(40,Math.min(600,440/layer.ratio)*zoom/100),aspectRatio:1/layer.ratio}}><img draggable={false} src={artUrl(art)} alt="Arte selecionada, sem mockup"/></div>
+        <div className="fbs-art-sheet" style={{width:Math.max(40,Math.min(600,440/layer.ratio)*zoom/100),aspectRatio:1/layer.ratio}}><img draggable={false} src={preview} alt="Arte selecionada, sem mockup"/></div>
       </div>
       <aside>
         <h3>Cores vetoriais</h3>{vector?<><p>Troque uma cor de preenchimento ou contorno sem rasterizar.</p><div className="fbs-art-colors">{colors.map(color=><label key={color}><input type="color" aria-label={'Substituir cor '+color} value={color} onChange={e=>recolor(color,e.target.value)}/><span>{color.toUpperCase()}</span></label>)}</div></>:<p>Imagem raster ou SVG com pixels: use pintura e borracha.</p>}

@@ -1,5 +1,5 @@
 const {chromium}=require('playwright');const assert=require('node:assert/strict');
-(async()=>{const browser=await chromium.launch({headless:true,args:['--no-sandbox']});try{
+(async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']});try{
 const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.goto((process.env.FBS_TEST_URL||'http://127.0.0.1:4173')+'/mockup');await page.locator('fieldset.mockup-grid:not([disabled])').waitFor();
 const btn=name=>page.getByRole('button',{name,exact:true});const width=()=>page.locator('.mockup-stage').evaluate(el=>el.clientWidth);

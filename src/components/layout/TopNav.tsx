@@ -1,60 +1,36 @@
 import { NavLink } from 'react-router-dom'
-import { LayoutGrid, Sparkles, Shirt, PenTool } from 'lucide-react'
+import { LayoutGrid, ImagePlus, Shirt, PenTool, Layers } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { cn } from '@/lib/utils'
 
 const NAV = [
-  { to: '/editor', label: 'Editor gráfico', short: 'Editor', icon: PenTool },
-  { to: '/studio', label: 'Studio de Imagem', short: 'Studio', icon: Sparkles },
+  { to: '/montar', label: 'Montar folha', short: 'Folha', icon: LayoutGrid },
   { to: '/mockup', label: 'Mockup', short: 'Mockup', icon: Shirt },
-  { to: '/montar', label: 'Montar Folha', short: 'Folha', icon: LayoutGrid },
+  { to: '/studio', label: 'Tratar imagem', short: 'Tratar', icon: ImagePlus },
+  { to: '/editor', label: 'Editor gráfico', short: 'Editor', icon: PenTool },
 ]
 
 export default function TopNav() {
-
   return (
-    <header className="glass-panel fbs-top-nav relative z-30 flex h-16 shrink-0 items-center gap-1 border-b px-1 sm:gap-3 sm:px-4">
-      {/* Brand */}
-      <div className="hidden items-center gap-2.5 sm:flex">
-        <div className="glow-primary flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-primary via-amber-300 to-yellow-100 text-primary-foreground">
-          <Sparkles className="h-4 w-4" />
-        </div>
-        <div className="hidden leading-tight sm:block">
-          <p className="text-sm font-bold tracking-tight">FBS Impressão</p>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-primary/85">Studio DTF</p>
-        </div>
+    <header className="fbs-top-nav relative z-30 flex h-14 shrink-0 items-center justify-between gap-1 border-b px-1 sm:px-3">
+      <div className="hidden items-center gap-2 font-bold tracking-tight md:flex">
+        <span className="rounded-lg bg-primary p-2 text-primary-foreground"><Layers size={18} /></span>
+        FBS Impressão
       </div>
-
-      {/* Nav pills */}
-      <nav className="fbs-nav-rail mx-auto flex items-center gap-1 rounded-full border bg-muted/40 p-1 backdrop-blur">
+      <nav aria-label="Ferramentas DTF" className="flex flex-1 items-center justify-around gap-0.5 sm:justify-center sm:gap-1">
         {NAV.map(({ to, label, short, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            aria-label={label}
-            className={({ isActive }) =>
-              cn(
-                'flex items-center gap-1.5 rounded-full px-2 py-2 text-xs font-semibold transition-all sm:px-4 sm:text-sm',
-                isActive
-                  ? 'glow-primary bg-primary text-primary-foreground shadow-sm'
-                  : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
-              )
-            }
-          >
-            <Icon className="hidden h-4 w-4 min-[370px]:block" />
+          <NavLink key={to} to={to} aria-label={label}
+            className={({ isActive }) => cn(
+              'flex flex-col items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold sm:flex-row sm:gap-2 sm:px-3 sm:py-2 sm:text-sm',
+              isActive ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            )}>
+            <Icon size={16} />
             <span className="sm:hidden">{short}</span>
             <span className="hidden sm:inline">{label}</span>
           </NavLink>
         ))}
       </nav>
-
-      {/* Right controls */}
-      <div className="flex items-center gap-1.5">
-        <div className="hidden items-center gap-1.5 rounded-full border border-emerald-500/15 bg-emerald-500/5 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-300 lg:flex">
-          <span className="fbs-status-dot" /> Modo local
-        </div>
-        <ThemeToggle />
-      </div>
+      <ThemeToggle />
     </header>
   )
 }

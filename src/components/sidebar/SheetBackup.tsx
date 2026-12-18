@@ -1,4 +1,3 @@
-import JSZip from 'jszip'
 import { useState, useRef } from 'react'
 import { snapshot, restore, useDraft } from '@/store/sheetDraft'
 import { useGangSheetStore as store } from '@/store/useGangSheetStore'
@@ -7,6 +6,7 @@ type Draft = ReturnType<typeof snapshot>
 type Picker = (options: { suggestedName: string }) => Promise<FileSystemFileHandle>
 
 async function archive(data: Draft) {
+  const { default: JSZip } = await import('jszip')
   const zip = new JSZip()
   const files = data.images.map(({ file, occupancyMask }, index) => {
     zip.file('images/' + index, file)
@@ -19,6 +19,7 @@ async function archive(data: Draft) {
 }
 
 async function read(file: File) {
+  const { default: JSZip } = await import('jszip')
   const zip = await JSZip.loadAsync(file, { checkCRC32: true })
   const json = await zip.file('sheet.json')?.async('string')
   if (!json) throw Error()
@@ -91,10 +92,10 @@ export default function SheetBackup() {
       e.target.value = ''
       if (file) void open(file)
     }} />
-    <button type="button" className="text-primary font-semibold" disabled={working}
+    <button type="button" className="font-medium underline underline-offset-4" disabled={working}
       onClick={() => empty ? input.current?.click() : void save()}>
-      {empty ? 'Abrir projeto FBS (.zip)' : 'Salvar cópia do projeto (.zip)'}
+      {empty ? 'Abrir projeto FBS (.zip)' : 'Salvar projeto (.zip)'}
     </button>
-    <p className="text-muted-foreground">{message || (empty ? 'Restaure artes e posições de uma cópia.' : 'Para guardar online, escolha uma pasta sincronizada do Drive ou OneDrive.')}</p>
+    {message && <p role="status" className="text-muted-foreground">{message}</p>}
   </div>
 }

@@ -1,4 +1,4 @@
-import { ZoomIn, ZoomOut, Maximize, Trash2, RefreshCw, MousePointer2, Copy, Plus } from 'lucide-react'
+import { ZoomIn, ZoomOut, Maximize, Trash2, Copy, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP } from '@/lib/constants'
@@ -24,7 +24,6 @@ interface CanvasToolbarProps {
   selection: SelectionInfo | null
   onDeleteSelected: () => void
   onDuplicateSelected: () => void
-  onRegenerate: () => void
   pageIndices: number[]
   onAddPage: () => void
   onMoveSelected: (pageIndex: number) => void
@@ -37,7 +36,6 @@ export default function CanvasToolbar({
   selection,
   onDeleteSelected,
   onDuplicateSelected,
-  onRegenerate,
   pageIndices,
   onAddPage,
   onMoveSelected,
@@ -113,23 +111,18 @@ export default function CanvasToolbar({
 
       <Separator orientation="vertical" className="h-6" />
 
-      <Button variant="outline" size="sm" className="h-8" onClick={onRegenerate} disabled={!!packingProgress} title="Reorganiza tudo automaticamente (descarta ajustes manuais)">
-        <RefreshCw className="h-4 w-4" />
-        Re-empacotar
-      </Button>
-
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" className="h-8" onClick={onAddPage} disabled={!!packingProgress}>
           <Plus className="h-4 w-4" /> Nova folha
         </Button>
-        {selection ? (
+        {selection && (
           <>
-            <select aria-label="Mover arte para folha" value="" onChange={e => onMoveSelected(Number(e.target.value))}
+            {pageIndices.length > 1 && <select aria-label="Mover arte para folha" value="" onChange={e => onMoveSelected(Number(e.target.value))}
               className="h-8 max-w-40 rounded-md border bg-background px-2 text-xs">
               <option value="" disabled>Mover para folha…</option>
               {pageIndices.filter(index => index !== selection.pageIndex).map(index =>
                 <option key={index} value={index}>Folha {index + 1}</option>)}
-            </select>
+            </select>}
             <Button
               variant="outline"
               size="sm"
@@ -151,11 +144,6 @@ export default function CanvasToolbar({
               Apagar arte
             </Button>
           </>
-        ) : (
-          <span className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
-            <MousePointer2 className="h-3.5 w-3.5" />
-            Selecione para apagar. Arraste entre folhas ou use “Mover para folha”.
-          </span>
         )}
       </div>
     </div>

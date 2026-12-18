@@ -332,7 +332,7 @@
 .fbs-shell .proof-detail:has(:checked) {box-shadow:inset 3px 0 hsl(var(--primary))}
 .fbs-shell .proof-picks {grid-template-columns:minmax(0,1fr)}
 .fbs-shell .fbs-edit-tools {border-color:hsl(var(--primary)/.45)}
-.fbs-edit-tools button {display:grid;justify-items:center;gap:7px;border:1px solid hsl(var(--border));border-radius:10px;padding:11px 3px;background:hsl(var(--muted)/.55);font-size:.8rem;font-weight:600}
+.fbs-edit-tools button {display:grid;justify-items:center;gap:5px;border:1px solid hsl(var(--border));border-radius:8px;padding:8px 1px;background:hsl(var(--muted)/.55);font-size:.69rem;font-weight:600}
 .fbs-edit-tools button:hover:not(:disabled),.fbs-edit-tools button:focus-visible {border-color:hsl(var(--primary));background:hsl(var(--primary)/.13)}
 .fbs-edit-tools button:disabled {opacity:.5}
 @media (prefers-reduced-motion:reduce){.fbs-orb,.fbs-status-dot{animation:none}}

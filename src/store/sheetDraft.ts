@@ -96,4 +96,11 @@ async function start() {
     useDraft.setState({ ready: true, message: 'Armazenamento indisponível. Não atualize.' })
   }
 }
-if (typeof window !== 'undefined') void start()
+const ready = typeof window === 'undefined' ? Promise.resolve() : start()
+
+// A direct visit to /mockup, /editor or /studio may be the first route of
+// the session. Restore the local queue before merging and saving any transfer.
+export async function importToSheet(...args: Parameters<State['addImages']>) {
+  await ready
+  return store.getState().addImages(...args)
+}

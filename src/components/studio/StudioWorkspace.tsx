@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { toast } from '@/hooks/use-toast'
 import { cn } from '@/lib/utils'
-import { useGangSheetStore } from '@/store/useGangSheetStore'
+import { importToSheet } from '@/store/sheetDraft'
 import { removeBackground, type BackgroundQuality } from '@/lib/imageTools/removeBackground'
 import { enhanceImage, type EnhanceProfile } from '@/lib/imageTools/enhanceImage'
 import { vectorizeToSvg, svgToPngBlob, type VectorizeFidelity, type VectorizePreset } from '@/lib/imageTools/vectorize'
@@ -141,11 +141,10 @@ function RangeControl({ id, label, value, min, max, step = 1, suffix = '', disab
 
 export default function StudioWorkspace() {
   const navigate = useNavigate()
-  const addImages = useGangSheetStore((s) => s.addImages)
 
   const [assets, setAssets] = useState<StudioAsset[]>(() => sessionAssets)
   const [selectedId, setSelectedId] = useState<string | null>(() => sessionSelection)
-  const [tool, setTool] = useState('Fundo')
+  const [tool, setTool] = useState('')
   const [tolerance, setTolerance] = useState(16)
   const [shadows, setShadows] = useState(false)
   const [holes, setHoles] = useState(false)
@@ -571,7 +570,7 @@ export default function StudioWorkspace() {
             effectivePpi: box && widthCm ? asset.sourceWidth * box.widthPx / asset.width * 2.54 / widthCm : undefined,
           }
         }))
-        const { added } = await addImages([], imports)
+        const { added } = await importToSheet([], imports)
         if (!added) throw new Error('Confira se as artes têm conteúdo visível.')
         toast({ title: 'Enviado para a folha', description: `${added} arte(s) na fila do montador.` })
         navigate('/montar')
@@ -579,7 +578,7 @@ export default function StudioWorkspace() {
         toast({ title: 'Não foi possível enviar as artes', description: String(error), variant: 'destructive' })
       }
     },
-    [addImages, navigate]
+    [navigate]
   )
 
   const onDrop = (e: React.DragEvent) => {
@@ -607,14 +606,10 @@ export default function StudioWorkspace() {
           {storageError && <p role="alert" className="text-sm text-destructive">O Studio não conseguiu salvar ou recuperar as artes neste navegador.</p>}
           {removed && <Button size="sm" variant="outline" onClick={undoRemoval}>Desfazer exclusão</Button>}
 
-          <p className="fbs-kicker mb-1 hidden lg:block">Produção DTF</p>
           <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
             <Sparkles className="h-4 w-4 text-primary" />
-            Studio de Imagem
+            Tratar imagem
           </h2>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Prepare a arte, confira na camiseta e monte a folha com as mesmas medidas.
-          </p>
         </div>
 
         <div className="p-4">
@@ -626,15 +621,15 @@ export default function StudioWorkspace() {
             onDragLeave={() => setDragOver(false)}
             onDrop={onDrop}
             className={cn(
-              'fbs-upload-zone flex w-full flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-4 py-3 text-center transition-all lg:py-6',
+              'fbs-upload-zone flex w-full flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-4 py-3 text-center transition-all lg:py-3',
               dragOver ? 'border-primary bg-primary/10 shadow-[0_0_32px_-10px_hsl(var(--primary)/0.85)]' : 'border-border hover:border-primary/60 hover:bg-muted/40'
             )}
           >
             <div className="glow-primary flex h-10 w-10 items-center justify-center rounded-xl bg-primary/15 text-primary">
               <Upload className="h-5 w-5" />
             </div>
-            <span className="text-sm font-medium">Arraste imagens aqui</span>
-            <span className="text-[11px] text-muted-foreground">PNG, JPG, WebP ou SVG · ou clique para selecionar</span>
+            <span className="text-sm font-medium">Adicionar artes</span>
+            <span className="text-[11px] text-muted-foreground">PNG, JPG, WebP ou SVG</span>
           </button>
           <input
             ref={fileInputRef}
@@ -656,7 +651,7 @@ export default function StudioWorkspace() {
             setRemoved({ items: assets, index: 0 })
             setAssets([])
             setSelectedId(null)
-          }}>Limpar Studio</Button>}
+          }}>Limpar artes</Button>}
         </div>
 
         <div className="max-h-36 flex-1 space-y-2 overflow-y-auto px-4 pb-4 lg:max-h-none">
@@ -706,7 +701,7 @@ export default function StudioWorkspace() {
           )}
         </div>
 
-        {assets.length > 0 && (
+        {(assets.length > 1 || batchBusy) && (
           <div className="space-y-2 border-t p-4">
             {batchBusy && processingPhoto && <Button variant="outline" className="w-full" onClick={() => abortPhoto.current?.abort()}>Cancelar lote</Button>}
             {batchBusy && (
@@ -731,15 +726,17 @@ export default function StudioWorkspace() {
       <main className="flex min-w-0 flex-none flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
         {!selected ? (
           <div className="flex flex-1 items-center justify-center p-8">
-            <div className="fbs-empty-state flex max-w-sm flex-col items-center gap-4 rounded-3xl border border-dashed bg-card/40 px-8 py-12 text-center">
+            <button type="button" disabled={anyBusy || !!retouch} onClick={() => fileInputRef.current?.click()}
+              onDragOver={e => { e.preventDefault(); setDragOver(true) }} onDragLeave={() => setDragOver(false)} onDrop={onDrop}
+              className="fbs-empty-state flex max-w-sm flex-col items-center gap-4 rounded-3xl border border-dashed bg-card/40 px-8 py-12 text-center">
               <div className="glow-primary flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/15 text-primary">
                 <ImagePlus className="h-7 w-7" />
               </div>
-              <p className="text-base font-semibold">Envie uma arte para começar</p>
+              <p className="text-base font-semibold">Arraste a arte ou clique para escolher</p>
               <p className="text-xs text-muted-foreground">
-                Selecione uma ou mais imagens. Os arquivos ficam neste navegador.
+                PNG, JPG, WebP ou SVG
               </p>
-            </div>
+            </button>
           </div>
         ) : (
           <div className="grid min-w-0 flex-1 grid-cols-1 items-start gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_345px] xl:grid-cols-[minmax(0,1fr)_370px]">
@@ -835,11 +832,11 @@ export default function StudioWorkspace() {
 
             {/* Tools */}
             <section className="flex flex-col gap-3">
-              <div className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm fbs-edit-tools">
-                <h3 className="mb-2 font-semibold text-sm">Tratar imagem</h3>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {([['box', Crop, 'Cortar'], ['circle', Circle, 'Círculo'], ['polygon', PenTool, 'Recorte livre'], ['erase', Eraser, 'Borracha'], ['paint', Paintbrush, 'Pintar']] as const).map(([tool, Icon, label]) =>
-                    <button type="button" key={tool} disabled={!!adjustmentDisabled || !!selected.svg || !!selected.halftoneSvg}
+              <div className="fbs-tool-card rounded-2xl border bg-card/70 p-2 shadow-sm fbs-edit-tools">
+
+                <div className="grid grid-cols-5 gap-1">
+                  {([['box', Crop, 'Cortar'], ['circle', Circle, 'Círculo'], ['polygon', PenTool, 'Livre'], ['erase', Eraser, 'Borracha'], ['paint', Paintbrush, 'Pintar']] as const).map(([tool, Icon, label]) =>
+                    <button type="button" key={tool} title={tool === 'polygon' ? 'Recorte livre' : label} disabled={!!adjustmentDisabled || !!selected.svg || !!selected.halftoneSvg}
                       onClick={() => setRetouch(tool)}><Icon size={19}/>{label}</button>)}
                 </div>
                 {(selected.svg || selected.halftoneSvg) && <p className="mt-2 text-xs">Para editar pixels, exporte e abra a versão em PNG.</p>}
@@ -882,7 +879,7 @@ export default function StudioWorkspace() {
               <div className="grid grid-cols-4 gap-1 rounded-xl border bg-card/80 p-1" role="group" aria-label="Ferramentas">
                 {['Fundo', 'Preparo', 'Vetor', 'Retícula'].map(name => <button key={name} type="button" aria-pressed={tool === name}
                   className="rounded-lg py-2 text-xs font-semibold text-muted-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-                  onClick={() => setTool(name)}>{name}</button>)}
+                  onClick={() => setTool(tool === name ? '' : name)}>{name}</button>)}
               </div>
               {/* Remover fundo */}
               <div hidden={tool !== 'Fundo'} className="fbs-tool-card rounded-2xl border bg-card/70 p-3 shadow-sm">
@@ -1081,13 +1078,13 @@ export default function StudioWorkspace() {
                 <label className="block text-xs"><input type="checkbox" checked={!!selected.solidAlpha}
                   onChange={e => patchAsset(selected.id, { solidAlpha: e.target.checked })} /> PNG sem semitransparências</label>
                 {selected.solidAlpha && <p className="text-[11px] text-muted-foreground">Só no download PNG. Opacidade abaixo de 50% vira transparente, o restante fica sólido.</p>}
-                <div className="grid grid-cols-2 gap-2">
+                <div className={cn("grid gap-2", selected.svg && "grid-cols-2")}>
                   <Button variant="outline" size="sm" disabled={adjustmentDisabled} onClick={() => void downloadPng(selected)}>
-                    <Download className="h-4 w-4" /> PNG
+                    <Download className="h-4 w-4" /> Baixar PNG
                   </Button>
-                  <Button variant="outline" size="sm" disabled={adjustmentDisabled || !selected.svg} onClick={() => selected.svg && downloadText(selected.svg, vectorFilename(selected))} title={selected.svg ? 'Baixar SVG vetorial para o Corel' : 'Vetorize primeiro para habilitar o SVG'}>
+                  {selected.svg && <Button variant="outline" size="sm" disabled={adjustmentDisabled} onClick={() => selected.svg && downloadText(selected.svg, vectorFilename(selected))} title={selected.svg ? 'Baixar SVG vetorial para o Corel' : 'Vetorize primeiro para habilitar o SVG'}>
                     <FileCode2 className="h-4 w-4" /> Baixar SVG
-                  </Button>
+                  </Button>}
                 </div>
                 {selected.halftoneSvg && (
                   <Button variant="outline" size="sm" className="w-full" disabled={adjustmentDisabled} onClick={() => downloadText(selected.halftoneSvg!, halftoneFilename(selected))} title="Baixar os pontos do halftone em SVG editável">

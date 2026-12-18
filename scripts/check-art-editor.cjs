@@ -1,5 +1,5 @@
 const {chromium}=require('playwright'), assert=require('node:assert/strict'), fs=require('node:fs');
-(async()=>{const browser=await chromium.launch({headless:true,args:['--no-sandbox']});try{
+(async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']});try{
 const page=await browser.newPage({viewport:{width:1440,height:1000},acceptDownloads:true});const errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.goto((process.env.FBS_TEST_URL||'http://127.0.0.1:4173')+'/mockup');await page.locator('fieldset.mockup-grid:not([disabled])').waitFor();
 const btn=name=>page.getByRole('button',{name,exact:true});const field=name=>page.getByRole('textbox',{name,exact:true});const values=()=>Promise.all(['Largura (cm)','Altura (cm)','Centro X (cm)','Centro Y (cm)'].map(n=>field(n).inputValue()));
@@ -8,7 +8,7 @@ const source=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4
 await page.getByLabel('Arquivo de arte').setInputFiles({name:'vetor-qa.svg',mimeType:'image/svg+xml',buffer:source});
 await page.getByLabel('Local de vetor-qa.svg').selectOption('front');await btn('Adicionar artes à peça').click();await btn('vetor-qa.svg').click();const before=await values();
 const zoom=await page.getByRole('slider',{name:'Zoom',exact:true}).inputValue();
-assert.ok(await page.getByText('Editor de artes · v17.2',{exact:true}).isVisible());await page.getByLabel('Escolher arte para editar').selectOption({label:'Frente · vetor-qa.svg'});await btn('EDITAR / BAIXAR ARTE').click();let d=page.getByRole('dialog',{name:'Editor individual de arte'});await d.waitFor();
+assert.ok(await btn('EDITAR / BAIXAR ARTE').isEnabled());await page.getByLabel('Escolher arte para editar').selectOption({label:'Frente · vetor-qa.svg'});await btn('EDITAR / BAIXAR ARTE').click();let d=page.getByRole('dialog',{name:'Editor individual de arte'});await d.waitFor();
 await d.getByRole('button',{name:'Aumentar zoom da arte'}).click();assert.ok(+await d.getByLabel('Zoom individual').inputValue()>100);await d.getByRole('button',{name:'Travar zoom',exact:true}).click();assert.ok(await d.getByLabel('Zoom individual').isDisabled());
 await d.getByRole('button',{name:'Cancelar zoom',exact:true}).click();assert.equal(await d.getByLabel('Zoom individual').inputValue(),'100');
 await d.getByLabel('Substituir cor #ff0000',{exact:true}).fill('#00ff00');

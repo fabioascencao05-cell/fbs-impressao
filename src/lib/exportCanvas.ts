@@ -1,4 +1,3 @@
-import JSZip from 'jszip'
 import { EXPORT_END_MARGIN_CM } from './constants'
 import { planUsefulExport } from './exportPlan'
 import { encodeRgbaPng } from './pngWriter'
@@ -110,6 +109,7 @@ export async function downloadGangSheets(
     return issues
   }
 
+  const { default: JSZip } = await import('jszip')
   const zip = new JSZip()
   const totalRows = plans.reduce((sum, plan) => sum + plan.heightPx, 0)
   let completedRows = 0

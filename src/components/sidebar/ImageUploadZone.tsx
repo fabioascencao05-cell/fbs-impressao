@@ -1,68 +1,48 @@
-import { useCallback, useRef, useState } from 'react'
-import { UploadCloud } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ImagePlus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { toast } from '@/hooks/use-toast'
 
-export default function ImageUploadZone() {
-  const addImages = useGangSheetStore((s) => s.addImages)
-  const [isDragging, setIsDragging] = useState(false)
-  const inputRef = useRef<HTMLInputElement>(null)
+export default function ImageUploadZone({ compact = false, onAdded }: { compact?: boolean; onAdded?: () => void }) {
+  const addImages = useGangSheetStore(s => s.addImages)
+  const [dragging, setDragging] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
 
-  const handleFiles = useCallback(
-    (fileList: FileList | null) => {
-      if (!fileList) return
-      const files = Array.from(fileList)
-      void addImages(files).then(({ added, skipped }) => {
-        if (skipped > 0) {
-          toast({
-            variant: 'destructive',
-            title: 'Alguns arquivos foram ignorados',
-            description: `${skipped} arquivo(s) com formato não suportado. Aceitos: PNG, JPG, WebP e SVG.`,
-          })
-        }
-        if (added > 0) {
-          toast({
-            title: 'Imagens adicionadas',
-            description: `${added} imagem(ns) na fila.`,
-          })
-        }
+  async function importFiles(files: File[]) {
+    if (!files.length || loading || useGangSheetStore.getState().packingProgress) return
+    setLoading(true)
+    try {
+      const { added, skipped } = await addImages(files)
+      if (added) onAdded?.()
+      if (skipped) toast({
+        variant: 'destructive',
+        title: `${skipped} arquivo(s) não entraram na fila`,
+        description: 'Confira o formato e se há pixels visíveis. Use PNG, JPG, WebP ou SVG.',
       })
-    },
-    [addImages]
-  )
+    } catch {
+      toast({ variant: 'destructive', title: 'Não foi possível importar as artes.' })
+    } finally {
+      setLoading(false)
+    }
+  }
 
-  return (
-    <div
-      className={cn(
-        'fbs-upload-zone flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-4 py-6 text-center transition-all',
-        isDragging ? 'border-primary bg-accent ring-2 ring-primary/40' : 'border-input hover:border-primary/50 hover:bg-accent/50'
-      )}
-      onClick={() => inputRef.current?.click()}
-      onDragOver={(e) => {
-        e.preventDefault()
-        setIsDragging(true)
-      }}
-      onDragLeave={() => setIsDragging(false)}
-      onDrop={(e) => {
-        e.preventDefault()
-        setIsDragging(false)
-        handleFiles(e.dataTransfer.files)
-      }}
-    >
-      <div className="glow-primary flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
-        <UploadCloud className="h-4 w-4" />
-      </div>
-      <p className="text-sm font-medium">Arraste imagens aqui</p>
-      <p className="text-xs text-muted-foreground">PNG, JPG, WebP ou SVG · clique para selecionar</p>
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp,image/svg+xml"
-        multiple
-        className="hidden"
-        onChange={(e) => handleFiles(e.target.files)}
-      />
-    </div>
-  )
+  return <>
+    <button type="button" disabled={loading}
+      className={cn('fbs-upload-zone flex w-full items-center justify-center gap-2 rounded-xl border border-dashed text-center hover:border-primary',
+        compact ? 'p-3 text-sm' : 'max-w-md flex-col gap-4 border-2 px-5 py-12 shadow-sm',
+        dragging ? 'border-primary ring-2 ring-primary/40' : 'border-muted-foreground/40')}
+      onClick={() => input.current?.click()}
+      onDragOver={e => { e.preventDefault(); setDragging(true) }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={e => { e.preventDefault(); setDragging(false); void importFiles(Array.from(e.dataTransfer.files)) }}>
+      <span className={compact ? '' : 'rounded-2xl bg-primary/20 p-4'}><ImagePlus size={compact ? 17 : 30} /></span>
+      <span className="font-semibold">{loading ? 'Lendo imagens…' : compact ? 'Adicionar artes' : 'Arraste as artes ou clique para escolher'}</span>
+      {!compact && <span className="text-xs text-muted-foreground">PNG, JPG, WebP ou SVG</span>}
+    </button>
+    <input ref={input} type="file" hidden aria-label={compact ? 'Adicionar arquivos à fila' : 'Importar artes da folha'}
+      accept="image/png,image/jpeg,image/webp,image/svg+xml" multiple
+      onChange={e => { void importFiles(Array.from(e.target.files ?? [])); e.target.value = '' }} />
+  </>
 }

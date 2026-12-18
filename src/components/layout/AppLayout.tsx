@@ -1,6 +1,7 @@
 import { useDraft } from '@/store/sheetDraft'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Menu, Layers } from 'lucide-react'
+import { Menu } from 'lucide-react'
+import { useGangSheetStore } from '@/store/useGangSheetStore'
 import Sidebar from '@/components/sidebar/Sidebar'
 import CanvasWorkspace from '@/components/canvas/CanvasWorkspace'
 import { Button } from '@/components/ui/button'
@@ -11,6 +12,7 @@ const SIDEBAR_DEFAULT = 340
 
 export default function AppLayout() {
   const ready = useDraft(s => s.ready)
+  const hasPages = useGangSheetStore(s => s.pages.length > 0)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT)
   const draggingRef = useRef(false)
@@ -47,11 +49,9 @@ export default function AppLayout() {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden md:flex-row">
       <div className="glass-panel flex items-center gap-2 border-b px-3 py-2 md:hidden">
-        <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(true)} title="Abrir menu">
-          <Menu className="h-5 w-5" />
+        <Button variant="outline" className="w-full" onClick={() => setSidebarOpen(true)} aria-expanded={sidebarOpen}>
+          <Menu size={16} /> {hasPages ? 'Artes e download PNG' : 'Artes e ajustes da folha'}
         </Button>
-        <Layers className="h-4 w-4 text-primary" />
-        <span className="text-sm font-semibold tracking-tight">Montador de Folha</span>
       </div>
 
       {sidebarOpen && (
@@ -63,7 +63,7 @@ export default function AppLayout() {
 
       <div
         className={`fixed inset-y-0 left-0 z-50 w-[85vw] max-w-[340px] transition-transform duration-200 md:static md:z-auto md:w-auto md:max-w-none md:translate-x-0 md:transition-none ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+          sidebarOpen ? 'translate-x-0' : 'invisible -translate-x-full md:visible'
         }`}
         style={{ ['--sidebar-w' as string]: `${sidebarWidth}px` }}
       >
@@ -77,7 +77,7 @@ export default function AppLayout() {
         className="hidden w-1.5 shrink-0 cursor-col-resize bg-border transition-colors hover:bg-primary md:block"
       />
 
-      <CanvasWorkspace />
+      <CanvasWorkspace openQueue={() => { if (window.matchMedia('(max-width: 767px)').matches) setSidebarOpen(true) }} />
     </div>
   )
 }
