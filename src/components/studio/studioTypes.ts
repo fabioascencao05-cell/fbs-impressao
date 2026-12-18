@@ -1,3 +1,4 @@
+import type { TextLayer } from "./textPath"
 import type { View } from '../mockup/garments'
 
 export interface StudioAsset {
@@ -8,6 +9,14 @@ export interface StudioAsset {
   originalFile: File
   originalWidth: number
   sourceWidth: number
+  textLayer?: TextLayer
+  paper?: "A4" | "A3"
+  showFrame?: boolean
+  fitPaper?: boolean
+  screen?: {
+    color:string; cm?:string; ppi:number; lpi:number; angle:number; tolerance:number
+    before: Pick<StudioAsset,'resultBlob'|'textLayer'|'sourceWidth'|'cropped'|'solidAlpha'|'svg'|'vectorSource'|'vectorPathCount'>
+  }
   printWidth?: string
   printPpi?: number
   placement?: View

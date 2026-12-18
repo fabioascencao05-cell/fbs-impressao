@@ -11,7 +11,6 @@ import { ThemeProvider } from '@/components/theme-provider'
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'))
 const StudioPage = lazy(() => import('@/pages/StudioPage'))
 const MockupWorkspace = lazy(() => import('@/components/mockup/MockupWorkspace'))
-const GraphicWorkspace = lazy(() => import('@/components/graphic/GraphicWorkspace'))
 const LoginPage = lazy(() => import('@/pages/LoginPage'))
 
 function PageLoading() {
@@ -33,7 +32,7 @@ export default function App() {
               }
             >
               <Route path="/montar" element={<Suspense fallback={<PageLoading />}><DashboardPage /></Suspense>} />
-              <Route path="/editor" element={<Suspense fallback={<PageLoading />}><GraphicWorkspace /></Suspense>} />
+              <Route path="/editor" element={<Navigate to="/studio" replace />} />
               <Route path="/mockup" element={<Suspense fallback={<PageLoading />}><MockupWorkspace /></Suspense>} />
               <Route path="/studio" element={<Suspense fallback={<PageLoading />}><StudioPage /></Suspense>} />
             </Route>

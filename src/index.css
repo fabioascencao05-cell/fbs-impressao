@@ -349,6 +349,3 @@
 .fbs-shell .fbs-upload-zone {background:linear-gradient(136deg,hsl(var(--card)),hsl(var(--primary)/.065));border-color:hsl(var(--primary)/.5)}
 .fbs-shell .fbs-side-panel {background:hsl(var(--card));backdrop-filter:none}
 .fbs-shell .fbs-queue-item {background:hsl(var(--muted)/.6)}
-.fbs-shell .graphic-primary {background:#72efdc;color:#04202c}
-.fbs-shell .graphic-properties {border-bottom:1px solid #28676b}
-.fbs-shell .graphic-title {background:#101c2b}

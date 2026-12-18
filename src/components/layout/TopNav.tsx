@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom'
-import { LayoutGrid, ImagePlus, Shirt, PenTool, Layers } from 'lucide-react'
+import { LayoutGrid, ImagePlus, Shirt, Layers } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { cn } from '@/lib/utils'
 
@@ -7,7 +7,6 @@ const NAV = [
   { to: '/montar', label: 'Montar folha', short: 'Folha', icon: LayoutGrid },
   { to: '/mockup', label: 'Mockup', short: 'Mockup', icon: Shirt },
   { to: '/studio', label: 'Tratar imagem', short: 'Tratar', icon: ImagePlus },
-  { to: '/editor', label: 'Editor gráfico', short: 'Editor', icon: PenTool },
 ]
 
 export default function TopNav() {

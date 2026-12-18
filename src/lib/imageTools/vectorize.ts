@@ -111,9 +111,9 @@ export function getVectorizeOptions(
       return {
         ...common,
         numberofcolors: high ? 32 : 20,
-        pathomit: high ? 1 : 3,
-        ltres: high ? 0.22 : 0.45,
-        qtres: high ? 0.22 : 0.45,
+        pathomit: high ? 0 : 3,
+        ltres: high ? 0.08 : 0.45,
+        qtres: high ? 0.08 : 0.45,
         rightangleenhance: true,
         linefilter: false,
       }
@@ -178,6 +178,16 @@ export async function vectorizeToSvg(input: Blob, options: VectorizeOptions = {}
   const preset = options.preset ?? 'logo'
   const fidelity = options.fidelity ?? 'high'
   const source = await blobToImageData(input)
+  if (preset !== 'mono' && fidelity === 'high' && source.width*source.height <= 16000000) {
+    const raw = await processPixels(new ImageData(source.data.slice(), source.width, source.height), { mode:'exact' })
+    if (raw) {
+      const svg = finalizeSvg(raw,source.width,source.height)
+      return { svg, pathCount:(svg.match(/<path/g) ?? []).length, tracePlan:{
+        sourceWidth:source.width, sourceHeight:source.height,
+        traceWidth:source.width, traceHeight:source.height, coordinateScale:1,
+      } }
+    }
+  }
   const proposed = getTracePlan(source.width, source.height, fidelity)
   // Upscaling a flat logo with a sharpening filter adds false contour colours.
   const plan = preset !== 'detailed' && proposed.coordinateScale < 1

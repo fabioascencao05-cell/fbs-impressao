@@ -98,7 +98,7 @@ async function start() {
 }
 const ready = typeof window === 'undefined' ? Promise.resolve() : start()
 
-// A direct visit to /mockup, /editor or /studio may be the first route of
+// A direct visit to /mockup or /studio may be the first route of
 // the session. Restore the local queue before merging and saving any transfer.
 export async function importToSheet(...args: Parameters<State['addImages']>) {
   await ready

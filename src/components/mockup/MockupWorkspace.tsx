@@ -12,7 +12,7 @@ import { importToSheet } from '@/store/sheetDraft'
 import { useGangSheetStore } from '@/store/useGangSheetStore'
 import { downloadSelectedArtwork, artUrl, layerBounds, recoverLostLayer, ACCEPT_ART, composeTransfer, guidedPosition, importArtwork, layerPpi, outsidePrintArea, reframeArtwork, vectorText, rasterForRetouch, shapeArtwork } from './artwork'
 import { cameraPercent, distributeLayers, fitToPaper, hemCenter, moveLayerOrder, paperSize, placementArea, resizePlacement, snapPlacement } from './physicalScene'
-import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, takeGraphicLayers, passLayerToGraphic, type Draft, type Font, type Layer, type TextAlignment } from './draft'
+import { FONT_LABELS, newDraft, readDraft, saveDraft, takeStudioArt, type Draft, type Font, type Layer, type TextAlignment } from './draft'
 import { chartSize, DEFAULT_COLORS, GARMENTS, POLO_NAVY_TURQUOISE, SIZE_CHART, isSleeve, sizeFor, sleeveMeasurements, VIEW_KEYS, VIEWS, type Garment, type Measurements, type SleeveMeasurements, type View } from './garments'
 import type { renderApproval } from './downloads'
 import type { ProofAudience } from './proofLayout'
@@ -339,12 +339,6 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
       catch { if (alive) setStorageFailed(true) }
       if (!alive) return
       const next = saved ?? newDraft()
-      const graphic = takeGraphicLayers()
-      if(graphic?.layers.length){
-        const size=sizeFor(next.sizes[next.garment],graphic.view)
-        const layers=graphic.layers.map((l,i)=>{const layer={...l,id:crypto.randomUUID(),view:graphic.view,x:size.w/2+i*.5,y:size.h/3+i*.5};return {...layer,...guidedPosition(layer,size,next.garment,layer.x,layer.y)}})
-        next.layers=[...next.layers,...layers];setView(graphic.view);setActiveId(layers[0].id)
-      }
       const incoming = takeStudioArt()
       if (incoming) {
         try {
@@ -998,7 +992,6 @@ function OrderEditor({ tabs, update }: { tabs: ReturnType<typeof loadTabs>; upda
               assertValidMeasurements()
               await downloadSelectedArtwork(selected, 'print', draft.garment, 600)
             })}><ArrowDownToLine size={16}/> Baixar só a arte</button>
-            <button type="button" disabled={!selected||locked} onClick={()=>{if(selected){passLayerToGraphic(selected,orderKey);navigate("/editor")}}}>Editar fora do mockup</button>
             </>}
           </div>}
           <div className="mockup-zoom" role="group" aria-label="Zoom do mockup">

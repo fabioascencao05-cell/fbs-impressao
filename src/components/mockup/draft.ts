@@ -120,15 +120,3 @@ export function takeStudioArt() {
   incoming = undefined
   return file
 }
-
-
-// One-shot handoff to the independent graphics desk, not part of a mockup.
-export type GraphicOrigin = { orderKey:string; layerId:string; artwork:string; width:number }
-let graphicInput: { layer:Layer; origin:GraphicOrigin } | undefined
-export function passLayerToGraphic(layer:Layer,orderKey:string) {
-  graphicInput={layer,origin:{orderKey,layerId:layer.id,artwork:layer.artwork,width:layer.width}}
-}
-export function takeGraphicInput(){const next=graphicInput;graphicInput=undefined;return next}
-let graphicReturn: {layers:Layer[];view:View}|undefined
-export function passGraphicLayers(layers:Layer[],view:View){graphicReturn={layers,view}}
-export function takeGraphicLayers(){const next=graphicReturn;graphicReturn=undefined;return next}
