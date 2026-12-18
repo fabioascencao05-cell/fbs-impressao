@@ -123,6 +123,7 @@ function printablePreviewWidth(width: number) {
 interface RangeControlProps {
   id: string
   label: string
+  help: string
   value: number
   min: number
   max: number
@@ -132,9 +133,9 @@ interface RangeControlProps {
   onChange: (value: number) => void
 }
 
-function RangeControl({ id, label, value, min, max, step = 1, suffix = '', disabled = false, onChange }: RangeControlProps) {
+function RangeControl({ id, label, help, value, min, max, step = 1, suffix = '', disabled = false, onChange }: RangeControlProps) {
   return (
-    <label htmlFor={id} className="block space-y-1.5">
+    <label htmlFor={id} title={help} className="block space-y-1.5">
       <span className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
         {label}
         <output htmlFor={id} className="rounded-md border border-primary/15 bg-primary/5 px-1.5 py-0.5 font-semibold tabular-nums text-primary">
@@ -143,6 +144,7 @@ function RangeControl({ id, label, value, min, max, step = 1, suffix = '', disab
       </span>
       <input
         id={id}
+        title={help}
         type="range"
         min={min}
         max={max}
@@ -994,10 +996,10 @@ export default function StudioWorkspace() {
               </div>
               <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">
                 <PreviewBackground value={previewBackground} onChange={setPreviewBackground} shirt={screen?.color ?? fabric}/>
-                <Button variant="outline" size="sm" disabled={!!retouch} aria-label="Diminuir zoom" onClick={() => setZoom(z => Math.max(50, z - 25))}>−</Button>
-                <label className="flex items-center gap-1">Zoom <input type="range" min="50" max="800" step="25" value={zoom} disabled={!!retouch} onChange={event => setZoom(Number(event.target.value))} /> {zoom}%</label>
-                <Button variant="outline" size="sm" disabled={!!retouch} aria-label="Aumentar zoom" onClick={() => setZoom(z => Math.min(800, z + 25))}>+</Button>
-                <Button variant="outline" size="sm" disabled={!!retouch} onClick={() => setZoom(100)}>Enquadrar</Button>
+                <Button variant="outline" size="sm" disabled={!!retouch} title="Diminui a imagem somente na tela." aria-label="Diminuir zoom" onClick={() => setZoom(z => Math.max(50, z - 25))}>−</Button>
+                <label title="Amplia a imagem somente na tela. Não altera as medidas da impressão." className="flex items-center gap-1">Zoom <input type="range" min="50" max="800" step="25" value={zoom} disabled={!!retouch} onChange={event => setZoom(Number(event.target.value))} /> {zoom}%</label>
+                <Button variant="outline" size="sm" disabled={!!retouch} title="Amplia a imagem somente na tela para conferir os detalhes." aria-label="Aumentar zoom" onClick={() => setZoom(z => Math.min(800, z + 25))}>+</Button>
+                <Button variant="outline" size="sm" disabled={!!retouch} title="Volta ao enquadramento inicial da prévia." onClick={() => setZoom(100)}>Enquadrar</Button>
                 <Button variant="outline" size="sm" aria-pressed={compare} disabled={!!retouch} onClick={() => { setShowOriginal(false); setCompare(!compare) }}>Comparar</Button>
               </div>
               <div className="relative flex min-h-[300px] flex-1 items-center justify-center overflow-auto p-4"
@@ -1081,26 +1083,26 @@ export default function StudioWorkspace() {
               </div>
               <div className="fbs-tool-card space-y-2 rounded-2xl border bg-card/70 p-3 shadow-sm">
                 <div className="flex flex-wrap items-center gap-2">
-                  {(['A4','A3'] as const).map(size=><button key={size} type="button"
+                  {(['A4','A3'] as const).map(size=><button key={size} title={`Ajusta a arte para caber em uma folha ${size}, mantendo a proporção.`} type="button"
                     disabled={adjustmentDisabled || !frame}
                     aria-pressed={!!selected.fitPaper && selected.paper===size}
                     className="rounded-lg border px-3 py-1 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-primary-foreground"
                     onClick={()=>currentBox && adjustSize({paper:size,showFrame:selected.showFrame ?? true,fitPaper:true,
                       printWidth:String(frameSize(size,currentBox).fit)})}>{size}</button>)}
-                  <label className="text-xs"><input type="checkbox" checked={!!selected.showFrame}
+                  <label className="text-xs"><input type="checkbox" title="Mostra uma referência de folha A4 ou A3 na tela. Esse quadro não será impresso." checked={!!selected.showFrame}
                     onChange={e=>{setShowOriginal(false);setCompare(false);patchAsset(selected.id,{showFrame:e.target.checked})}}/> Mostrar quadro</label>
                 </div>
                 {frame && selected.showFrame && <p className="text-xs">{paper} · {frame.w} × {frame.h} cm · somente na tela
                   {frameWidth>frame.fit+.001 && <strong> · Excede o quadro</strong>}</p>}
                 {selected.screen && <p className="text-xs">Altere a medida ou a cor. A retícula será recalculada a partir da arte anterior.</p>}
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="flex flex-col gap-1 text-xs">Largura final (cm)
+                  <label title="Define a largura real da estampa em centímetros. A altura acompanha a proporção da imagem." className="flex flex-col gap-1 text-xs">Largura final (cm)
                     {selected.screen ? <input key={selected.id+printWidth} className="rounded border bg-background p-1.5" inputMode="decimal" disabled={adjustmentDisabled} defaultValue={printWidth}
                       onBlur={event=>{const value=event.target.value.trim();if(value!==printWidth && Number(value.replace(',','.'))>0) adjustSize({fitPaper:false,printWidth:value});else event.target.value=printWidth}}
                       onKeyDown={event=>{if(event.key==='Enter') event.currentTarget.blur()}} placeholder="Automática" /> :
                     <input className="rounded border bg-background p-1.5" inputMode="decimal" disabled={adjustmentDisabled} value={printWidth} onChange={event=>adjustSize({fitPaper:false,printWidth:event.target.value})} placeholder="Automática" />}
                   </label>
-                  <label className="flex flex-col gap-1 text-xs">Saída PNG
+                  <label title="Define a resolução do arquivo. 300 PPI é o padrão. 600 gera um arquivo maior e não recupera detalhes ausentes na imagem original." className="flex flex-col gap-1 text-xs">Saída PNG
                     <select className="rounded border bg-background p-1.5" disabled={adjustmentDisabled} value={printPpi} onChange={event => adjustSize({printPpi:Number(event.target.value)})}>
                       <option value={300}>300 PPI</option><option value={600}>600 PPI</option>
                     </select>
@@ -1160,7 +1162,7 @@ export default function StudioWorkspace() {
                       <span className="h-4 w-4 rounded border" style={{background:sample.color}}/>{sample.color} ×</button>}
                   </div>
                   {picking && <p>Clique na área do fundo que quer retirar.</p>}
-                  <RangeControl id="bg-tolerance" label="Tolerância de cor" value={tolerance} min={0} max={90} onChange={setTolerance} disabled={adjustmentDisabled} />
+                  <RangeControl help="Define quanto uma cor pode variar e ainda ser removida como fundo. Aumentar pode apagar partes da arte." id="bg-tolerance" label="Tolerância de cor" value={tolerance} min={0} max={90} onChange={setTolerance} disabled={adjustmentDisabled} />
                   <label><input type="checkbox" checked={shadows} onChange={e => setShadows(e.target.checked)} /> Remover sombras em fundo claro</label>
                   <label><input type="checkbox" checked={holes} onChange={e => setHoles(e.target.checked)} /> Remover também nos vãos das letras</label>
                   {(shadows || holes) && <p className="text-muted-foreground">Confira no modo Comparar. Tons claros e áreas internas da mesma cor podem ser removidos.</p>}
@@ -1264,22 +1266,23 @@ export default function StudioWorkspace() {
                 </div>
                 {halftoneMode==='shirt' && <div className="grid gap-2 text-xs">
                   <label className="flex items-center justify-between">Cor da camiseta
-                    <input type="color" aria-label="Cor da camiseta" value={fabric} disabled={adjustmentDisabled}
+                    <input type="color" title="Escolha a cor real da camiseta. Essa cor será retirada da arte e o PNG será recalculado." aria-label="Cor da camiseta" value={fabric} disabled={adjustmentDisabled}
                       onChange={e=>adjustScreen({color:e.target.value})}/>
                   </label>
                   <div className="flex items-center gap-2">
                     {[['Preta','#000000'],['Branca','#ffffff'],['Marinho','#11223c'],['Marrom','#633e2d'],['Off-white','#eee4ce'],['Vermelha','#c61927']].map(([name,color])=>
-                      <button type="button" key={color} aria-label={name} title={name} aria-pressed={fabric===color} disabled={adjustmentDisabled}
+                      <button type="button" key={color} aria-label={name} title={`Prepara a arte para camiseta ${name.toLowerCase()}. Essa cor será retirada e o PNG será recalculado.`} aria-pressed={fabric===color} disabled={adjustmentDisabled}
                         className="h-6 w-6 rounded-full border aria-pressed:ring-2 aria-pressed:ring-primary" style={{background:color}}
                         onClick={()=>adjustScreen({color})}/>)}
                   </div>
                 </div>}
                 <details key={selected.id} className="mt-3 rounded-lg border p-2 text-xs">
-                  <summary className="cursor-pointer font-medium">Ajustes avançados{halftoneMode==='mono'?' · 1 cor + SVG':halftoneMode==='cmyk'?' · CMYK visual':''}</summary>
+                  <summary title="Opções técnicas já configuradas para o uso automático. Abra somente se quiser ajustar o resultado." className="cursor-pointer font-medium">Ajustes avançados{halftoneMode==='mono'?' · 1 cor + SVG':halftoneMode==='cmyk'?' · CMYK visual':''}</summary>
                   <div className="mt-3">
                     <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
                       {(['shirt','mono', 'cmyk'] as const).map((mode) => (
                         <button
+                          title={mode==='shirt'?'Prepara a estampa retirando a cor da camiseta e criando pontos nos degradês.':mode==='mono'?'Transforma a arte em pontos de uma só cor e permite baixar os pontos em SVG.':'Cria uma aparência de pontos coloridos. O arquivo continua sendo uma imagem RGB para o programa de impressão.'}
                           key={mode}
                           type="button"
                           disabled={adjustmentDisabled || !!screen}
@@ -1294,23 +1297,24 @@ export default function StudioWorkspace() {
                       ))}
                     </div>
                     {halftoneMode==='shirt' ? <div className="grid gap-2 text-xs">
-                      <label className="flex items-center gap-2"><input type="checkbox" checked={cleanBackground} disabled={adjustmentDisabled} onChange={e=>adjustScreen({cleanBackground:e.target.checked})}/> Limpeza automática de fundo sólido</label>
-                      <RangeControl id="ink-limit" label="Tolerância" min={1} max={40} value={Math.round(inkLimit*100/255)} suffix="%" onChange={v=>adjustScreen({tolerance:Math.round(v*255/100)})} disabled={adjustmentDisabled}/>
-                      <RangeControl id="frequency" label="Frequência" min={15} max={65} value={lpi} suffix=" LPI" onChange={v=>adjustScreen({lpi:v})} disabled={adjustmentDisabled}/>
-                      <RangeControl id="ink-recovery" label="Restaurar cor da tinta" min={0} max={100} value={restoreInk} suffix="%" onChange={v=>adjustScreen({restoreInk:v})} disabled={adjustmentDisabled}/>
-                      <label className="flex items-center gap-2"><input type="checkbox" checked={pixelGrid} disabled={adjustmentDisabled} onChange={e=>adjustScreen({pixelGrid:e.target.checked})}/> Grade de pixels (retícula fotográfica)</label>
-                      <Button size="sm" variant="outline" disabled={adjustmentDisabled} onClick={()=>adjustScreen({...DEFAULT_SHIRT_SCREEN,color:fabric})}>Restaurar parâmetros padrão</Button>
+                      <label className="flex items-center gap-2" title="Identifica e remove um fundo externo de cor uniforme. Desmarque para preservar esse fundo."><input type="checkbox" title="Identifica e remove um fundo externo de cor uniforme. Desmarque para preservar esse fundo." checked={cleanBackground} disabled={adjustmentDisabled} onChange={e=>adjustScreen({cleanBackground:e.target.checked})}/> Limpeza automática de fundo sólido</label>
+                      <RangeControl help="Remove cores próximas da cor da camiseta. Um valor maior retira mais tons. Pode deixar no padrão automático." id="ink-limit" label="Tolerância" min={1} max={40} value={Math.round(inkLimit*100/255)} suffix="%" onChange={v=>adjustScreen({tolerance:Math.round(v*255/100)})} disabled={adjustmentDisabled}/>
+                      <RangeControl help="Define a quantidade de pontos por polegada. Valores maiores criam pontos mais finos. O padrão é 35 LPI." id="frequency" label="Frequência" min={15} max={65} value={lpi} suffix=" LPI" onChange={v=>adjustScreen({lpi:v})} disabled={adjustmentDisabled}/>
+                      <RangeControl help="Recupera parte da cor nos degradês para compensar a retirada do fundo. O padrão é 50%." id="ink-recovery" label="Restaurar cor da tinta" min={0} max={100} value={restoreInk} suffix="%" onChange={v=>adjustScreen({restoreInk:v})} disabled={adjustmentDisabled}/>
+                      <label className="flex items-center gap-2" title="Alinha os pontos aos pixels para uma retícula mais regular. Pode manter ligado."><input type="checkbox" title="Alinha os pontos aos pixels para uma retícula mais regular. Pode manter ligado." checked={pixelGrid} disabled={adjustmentDisabled} onChange={e=>adjustScreen({pixelGrid:e.target.checked})}/> Grade de pixels (retícula fotográfica)</label>
+                      <Button size="sm" variant="outline" disabled={adjustmentDisabled} title="Volta aos ajustes automáticos recomendados e mantém a cor de camiseta escolhida." onClick={()=>adjustScreen({...DEFAULT_SHIRT_SCREEN,color:fabric})}>Restaurar parâmetros padrão</Button>
                       <span className="text-[11px] text-muted-foreground">Ponto redondo · {screenGeometry(settings,printPpi).lpi.toFixed(2)} LPI · {screenGeometry(settings,printPpi).angle.toFixed(2)}° efetivos</span>
                     </div> : <div className="space-y-2.5">
-                      <RangeControl id="halftone-dot" label="Tamanho do ponto" value={Math.min(halftoneDotSize, spacing)} min={2} max={Math.min(48, spacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneDotSize} />
-                      <RangeControl id="halftone-spacing" label="Espaçamento" value={spacing} min={minSpacing} max={Math.max(64, minSpacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneSpacing} />
-                      <RangeControl id="halftone-intensity" label="Intensidade" value={halftoneIntensity} min={20} max={180} suffix="%" disabled={adjustmentDisabled} onChange={setHalftoneIntensity} />
+                      <RangeControl help="Define o tamanho dos pontos no modo de uma cor ou CMYK visual." id="halftone-dot" label="Tamanho do ponto" value={Math.min(halftoneDotSize, spacing)} min={2} max={Math.min(48, spacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneDotSize} />
+                      <RangeControl help="Define a distância entre os pontos. Valores maiores deixam mais espaço vazio." id="halftone-spacing" label="Espaçamento" value={spacing} min={minSpacing} max={Math.max(64, minSpacing)} suffix=" px" disabled={adjustmentDisabled} onChange={setHalftoneSpacing} />
+                      <RangeControl help="Controla a intensidade dos pontos nos modos de uma cor e CMYK visual." id="halftone-intensity" label="Intensidade" value={halftoneIntensity} min={20} max={180} suffix="%" disabled={adjustmentDisabled} onChange={setHalftoneIntensity} />
                     </div>}
                     <div className="mt-3">
                       <span className="mb-1.5 block text-[11px] font-medium text-muted-foreground">Ângulo da retícula</span>
                       <div className="grid grid-cols-5 gap-1">
                         {[0, 15, 22.5, 30, 45, 60, 75, 90].map((angle) => (
                           <button
+                            title="Muda a inclinação da grade de pontos. O padrão automático é 22,5 graus."
                             key={angle}
                             type="button"
                             disabled={adjustmentDisabled}
@@ -1325,7 +1329,7 @@ export default function StudioWorkspace() {
                         ))}
                       </div>
                     </div>
-                    {halftoneMode === 'mono' && <label className="mt-3 block text-xs"><input type="checkbox" checked={invert} onChange={e => setInvert(e.target.checked)} /> Pontos nas áreas claras (arte branca)</label>}
+                    {halftoneMode === 'mono' && <label className="mt-3 block text-xs"><input type="checkbox" title="Inverte onde aparecem os pontos no modo de uma cor, colocando-os nas partes claras." checked={invert} onChange={e => setInvert(e.target.checked)} /> Pontos nas áreas claras (arte branca)</label>}
                     {halftoneMode === 'shirt' ? null : halftoneMode === 'mono' ? (
                       <label className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-2.5 py-2 text-[11px] font-medium text-muted-foreground">
                         <span className="flex items-center gap-1.5"><Palette className="h-3.5 w-3.5 text-primary" /> Cor dos pontos</span>
@@ -1335,7 +1339,7 @@ export default function StudioWorkspace() {
                           disabled={adjustmentDisabled}
                           onChange={(event) => setHalftoneColor(event.target.value)}
                           className="h-6 w-8 cursor-pointer rounded border border-border bg-transparent p-0.5 disabled:cursor-not-allowed"
-                          aria-label="Cor dos pontos do halftone"
+                          title="Escolha a cor dos pontos no modo de uma cor." aria-label="Cor dos pontos do halftone"
                         />
                       </label>
                     ) : (
@@ -1351,7 +1355,7 @@ export default function StudioWorkspace() {
                 </Button>
                 {scheduled && <p role="status" className="mt-2 text-xs text-primary">Atualizando retícula…</p>}
                 {processingHalftone && <Button className="mt-2 w-full" variant="outline" onClick={()=>abortHalftone.current?.abort()}>Interromper processamento</Button>}
-                {selected.halftoneApplied && lastStep && <Button className="mt-2 w-full border-primary/60" variant="outline" disabled={adjustmentDisabled} onClick={()=>void undoStep()}>
+                {selected.halftoneApplied && lastStep && <Button className="mt-2 w-full border-primary/60" variant="outline" disabled={adjustmentDisabled} title="Volta à versão anterior ao halftone." onClick={()=>void undoStep()}>
                   <Undo2 size={16}/> Desfazer halftone
                 </Button>}
                 {selected.halftoneApplied && !lastStep && <p className="mt-2 text-xs text-muted-foreground">Essa retícula antiga não tem etapa anterior salva. Use Restaurar original para começar de novo.</p>}
@@ -1363,7 +1367,7 @@ export default function StudioWorkspace() {
                   onChange={e => patchAsset(selected.id, { solidAlpha: e.target.checked })} /> PNG sem semitransparências</label>
                 {selected.solidAlpha && <p className="text-[11px] text-muted-foreground">Só no download PNG. Opacidade abaixo de 50% vira transparente, o restante fica sólido.</p>}
                 <div className={cn("grid gap-2", selected.svg && "grid-cols-2")}>
-                  <Button variant="outline" size="sm" disabled={adjustmentDisabled || !!scheduled} onClick={() => void downloadPng(selected)}>
+                  <Button variant="outline" size="sm" disabled={adjustmentDisabled || !!scheduled} title="Baixa a arte em PNG no tamanho escolhido. O fundo usado para visualizar não vai no arquivo." onClick={() => void downloadPng(selected)}>
                     <Download className="h-4 w-4" /> Baixar PNG
                   </Button>
                   {selected.svg && <Button variant="outline" size="sm" disabled={adjustmentDisabled} onClick={() => selected.svg && downloadText(selected.svg, vectorFilename(selected))} title={selected.svg ? 'Baixar SVG vetorial para o Corel' : 'Vetorize primeiro para habilitar o SVG'}>
@@ -1389,7 +1393,7 @@ export default function StudioWorkspace() {
                     toast({ title: 'Confira a largura da arte', description: String(error), variant: 'destructive' })
                   }
                 }}><Shirt className="h-4 w-4" /> Usar no mockup</Button>
-                <Button className="glow-primary w-full" disabled={adjustmentDisabled || !!scheduled} onClick={() => sendToSheet([selected])}>
+                <Button className="glow-primary w-full" disabled={adjustmentDisabled || !!scheduled} title="Envia a arte para organizar na folha de impressão DTF." onClick={() => sendToSheet([selected])}>
                   <SendHorizonal className="h-4 w-4" /> Usar na folha
                 </Button>
               </div>
